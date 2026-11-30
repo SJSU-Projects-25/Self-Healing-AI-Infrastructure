@@ -80,6 +80,8 @@ Validation: all 98 tests pass in a Linux amd64 image against disposable PostgreS
 
 Dependencies: contract; recovered HPC scripts for live acceptance.
 
+Status: model-independent CSV batching is committed in `3b418b5`; the finite HPC demo is in `b25f429`. Complete-record cursors, durable sample/outbox state, atomic batch files, source/session identities, late-source batches, explicit missing sources, conflict checks, and a final partial-window flush are tested. The finite HPC demo delivered 556 unique samples from two P100 nodes; see [the demo runbook](hpc-demo.md). Broader source-lifecycle policy, complete causal step instrumentation, production storage placement/retention, and long-run scaling remain to be completed before treating this as the full collection release.
+
 - Commit: `refactor(collection): separate batch production from model inference`.
 - Reuse the current reader/batcher without making payload production depend on model loading. Keep local comparison predictions optional. Introduce bounded incremental reading and stable manifest/session identities.
 - Commit: `fix(collection): persist batch progress and publish completed files atomically`.
@@ -91,6 +93,8 @@ Dependencies: contract; recovered HPC scripts for live acceptance.
 ## 8 HTTPS publisher and outage recovery
 
 Dependencies: API, contract, completed batch files.
+
+Status: first delivery slice is committed in `2978a8e`, with the reply-loss PostgreSQL integration test in `3b418b5`. The native CLI and minimal non-root image verify durable receipts, retain a local acknowledgement ledger, refuse redirects and non-HTTPS remote endpoints, guard against concurrent state writers, and retry transient failures without deleting inputs. A temporary, explicitly approved Cloudflare tunnel carried 29 real HPC batches to the local API. Gateway restart did not duplicate data; a PostgreSQL integration test covers losing a reply after commit. Automatic quarantine, fair multi-run scheduling, archive retention, sustained outage/disk management, and permission for a persistent gateway service remain open. The demo runner is bounded to one short allocation.
 
 - Commit: `feat(publisher): forward completed batches with durable receipts`.
 - Add native CLI and small container entry point, token-file support, TLS verification, receipt matching, SQLite acknowledgement ledger, and a single-publisher guard.
@@ -130,9 +134,11 @@ Dependencies: ordered predictions and quality state.
 - Persist one in-application confirmation/resolution intent per transition. Preserve unresolved state when data becomes stale; close ended monitoring with a truthful reason.
 - Acceptance: alternating pause/contention never satisfies a contention streak; pauses stay informational; the sixth qualifying healthy sample can resolve according to the configured rule; restart/replay cannot duplicate a transition. External notifications remain optional.
 
-## 12 Complete the Streamlit monitoring experience
+## 12 Complete the operator investigation experience
 
 Dependencies: query API; incident pages depend on incident state.
+
+Status: the investigation API is committed in `c04aecc` and the React/Next.js console in `2db2128`, following the request to prioritize platform engineers and cluster operators. The Streamlit time-bound fix is in `04dab0e`. It retains Streamlit for research and reuses FastAPI/PostgreSQL. The console opens saved captures, aligns and filters node activity, scopes statistics to selected intervals, normalizes packet/wait counters by polling time, exposes evidence and measurement gaps, and exports an investigation snapshot. A bounded, reader-scoped investigation endpoint supplies quality-aware statistics and explicit observation rules; it does not claim model incidents or causal network attribution. See [console setup](console.md) and [product research and remaining gates](product-direction.md). Incident probabilities, publisher backlog, whole-cluster inventory, scheduler lifecycle and remediation remain future work. The original Streamlit work items below are retained as capability references, with investigation UI work now directed to React.
 
 - Commit: `feat(dashboard): add run freshness and incident overview`.
 - Add live/recorded modes, run/node/GPU filtering, source freshness, processing lag, publisher backlog, and open incident cards.

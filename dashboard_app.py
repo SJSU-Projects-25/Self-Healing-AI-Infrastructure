@@ -765,6 +765,13 @@ def build_stats_table(loaded_data: dict[int, pd.DataFrame], selected_labels: lis
 # ---------------------------------------------------------------------------
 
 def main() -> None:
+    view = st.sidebar.radio("Workspace", ["Monitoring", "Recorded experiments"])
+    if view == "Monitoring":
+        from lens.dashboard.monitoring import render_monitoring
+
+        render_monitoring()
+        return
+
     # ── Header ──────────────────────────────────────────────────────────────
     st.markdown("""
     <div class="lens-header">

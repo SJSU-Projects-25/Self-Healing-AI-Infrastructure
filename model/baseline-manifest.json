@@ -1,0 +1,32 @@
+{
+  "reference_revision": "cd7501b",
+  "feature_semantics": "legacy-health-v1",
+  "runtime": {
+    "python": "3.11",
+    "numpy": "1.26.4",
+    "pandas": "2.2.3",
+    "scikit_learn": "1.7.2",
+    "joblib": "1.5.2"
+  },
+  "sha256": {
+    "model/health_random_forest.joblib": "cda3aac3c0eb11c2b679081218118923394fec1007fbc54b1c1b27c96533a40e",
+    "model/health_metrics.json": "fff1f36a57fbeed2bffb9ebbcb4ae3f085256a546961ebf198a92acb9676effc",
+    "tests/fixtures/legacy_health_samples.csv": "f262e269fd24f482d282dfe25c547cafb4f6dc92fd16034bfcb96d67ac5bb822"
+  },
+  "fixture": {
+    "source_run": "label2_extensive_90538",
+    "selection": "First 80 samples per node, joined using the unchanged legacy nearest-step alignment. This fixture preserves historical behavior, not corrected causal semantics.",
+    "rows": 160,
+    "states": {
+      "healthy": 120,
+      "ib_contention": 40
+    }
+  },
+  "full_replay": {
+    "rows": 1440,
+    "states": {
+      "healthy": 946,
+      "ib_contention": 494
+    }
+  }
+}

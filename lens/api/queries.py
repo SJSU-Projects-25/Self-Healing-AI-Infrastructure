@@ -1,0 +1,92 @@
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
+
+from lens.api.app import authenticate_reader, get_store
+from lens.contracts.queries import RunDetail, RunPage, SeriesResponse, TelemetryPage
+from lens.storage import queries
+from lens.storage.ingestion import BatchStore, Publisher
+
+Store = Annotated[BatchStore, Depends(get_store)]
+Reader = Annotated[Publisher, Depends(authenticate_reader)]
+RunID = Annotated[str, Path(min_length=1, max_length=128, pattern=r"^[\w.:-]+$")]
+Bound = Annotated[float, Query(ge=0, allow_inf_nan=False)]
+Node = Annotated[str | None, Query(min_length=1, max_length=128, pattern=r"^[\w.:-]+$")]
+GPU = Annotated[int | None, Query(ge=-1, le=2_147_483_647)]
+Cursor = Annotated[str | None, Query(max_length=2048)]
+
+
+def _call(function, *args, **kwargs):
+    try:
+        return function(*args, **kwargs)
+    except queries.RunNotFound:
+        raise HTTPException(404, "Run not found") from None
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+
+
+def create_query_router() -> APIRouter:
+    router = APIRouter(prefix="/api/v1", tags=["telemetry queries"])
+
+    @router.get("/runs", response_model=RunPage)
+    def runs(
+        reader: Reader,
+        store: Store,
+        limit: Annotated[int, Query(ge=1, le=100)] = 50,
+        cursor: Cursor = None,
+    ):
+        return _call(queries.list_runs, store.engine, reader.cluster_id, limit=limit, cursor=cursor)
+
+    @router.get("/runs/{run_id}", response_model=RunDetail)
+    def run(run_id: RunID, reader: Reader, store: Store):
+        return _call(queries.get_run, store.engine, reader.cluster_id, run_id)
+
+    @router.get("/runs/{run_id}/telemetry", response_model=TelemetryPage)
+    def telemetry(
+        run_id: RunID,
+        reader: Reader,
+        store: Store,
+        start: Bound,
+        end: Bound,
+        limit: Annotated[int, Query(ge=1, le=2000)] = 500,
+        node_id: Node = None,
+        gpu_index: GPU = None,
+        cursor: Cursor = None,
+    ):
+        return _call(
+            queries.telemetry_page,
+            store.engine,
+            reader.cluster_id,
+            run_id,
+            start=start,
+            end=end,
+            limit=limit,
+            node_id=node_id,
+            gpu_index=gpu_index,
+            cursor=cursor,
+        )
+
+    @router.get("/runs/{run_id}/series", response_model=SeriesResponse)
+    def chart_series(
+        run_id: RunID,
+        reader: Reader,
+        store: Store,
+        start: Bound,
+        end: Bound,
+        max_points: Annotated[int, Query(ge=20, le=2000)] = 600,
+        node_id: Node = None,
+        gpu_index: GPU = None,
+    ):
+        return _call(
+            queries.series,
+            store.engine,
+            reader.cluster_id,
+            run_id,
+            start=start,
+            end=end,
+            max_points=max_points,
+            node_id=node_id,
+            gpu_index=gpu_index,
+        )
+
+    return router

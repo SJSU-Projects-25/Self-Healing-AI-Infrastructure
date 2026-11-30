@@ -1,0 +1,39 @@
+# Telemetry ingestion contract
+
+`telemetry-v1` is the versioned producer-to-server data format. The ingestion API validates batches, commits them to PostgreSQL as pending work, and then issues matching durable receipts. The executable types are in `lens/contracts/telemetry.py`, with a generated [JSON Schema](schemas/telemetry-v1.schema.json), a [complete example](../tests/fixtures/telemetry-v1.json), and [API setup instructions](ingestion.md).
+
+## Identity and timestamps
+
+Batch identity consists of cluster ID, run ID, producer ID, producer session ID, and a positive batch sequence fitting a signed 64-bit integer. Job ID is metadata rather than globally unique identity. Producer restarts and collector restarts need stable persisted progress or distinct session IDs; retries must preserve identity. `mode` explicitly separates live and replay data.
+
+Every sample carries its own ID, collector session, sequence, original UTC Unix timestamp, node, and GPU index. Sequences fit signed 64-bit storage; GPU indices fit signed 32-bit storage (`-1` means unknown in historical data). Do not round timestamps to construct identities. Different GPUs at the same timestamp remain separate samples. Repeated sample IDs, source/timestamp observations, or source collector sequences inside a batch are rejected. Database constraints also enforce cross-batch uniqueness: identical repeated samples are indexed once, while changed sample content or another ID for the same collector observation/sequence rejects the new batch atomically. A run may accumulate at most 256 sources.
+
+Windows are half-open: `window_start <= sample.timestamp < window_end`. A final partial batch uses the same rule and sets `final=true`. Sources are explicitly listed by node/GPU. Each source has exactly one `complete`, `partial`, or `missing` status; missing sources cannot carry samples, and a complete source needs at least one sample. Completeness is a producer assertion about the window, not something the server can infer from sample count.
+
+## Measurements and quality
+
+The eleven existing GPU/IB/step features are explicit nullable fields. A missing metric must have a quality reason: warmup, not collected, read error, counter reset, saturation, or a historical-data limitation. A reason may also flag a present but unreliable value. Consumers must inspect quality before model imputation or incident evaluation.
+
+GPU utilization is bounded to 0–100, memory and deltas are nonnegative, and a present polling interval is positive. GPU index `-1` means unavailable GPU identity and cannot accompany measured GPU utilization/memory. IB deltas retain existing native units; they are not renamed or converted to bytes. IB port values remain node-level observations even when repeated beside per-GPU context.
+
+A present step duration includes `step_time_observed_at`, which must not be later than the sample timestamp. A timestamp without a step duration is invalid. Historical values whose original observation time was lost require the `legacy_alignment_unknown` quality flag and are allowed only in replay. This prevents historical nearest-neighbor joins from masquerading as causal live observations.
+
+JSON numeric strings and boolean substitutes for numbers are rejected. Non-finite numbers, duplicate object keys, unknown fields, unsupported schemas, and non-object roots are rejected. The HTTP parsing entry point must use `parse_batch` to enforce duplicate-key and body-size checks as well as model validation. The JSON Schema describes field structure but cannot express all cross-field validation rules.
+
+## Limits and semantic hashes
+
+Maximum body size is 1,048,576 uncompressed UTF-8 bytes, with at most 2,000 samples and 256 expected sources. These are initial fixed contract limits; changing them requires updating validation, producer splitting, and documentation together. An oversized legacy conversion fails clearly rather than dropping samples.
+
+The payload hash is SHA-256 over the validated, normalized JSON representation with sorted object keys and stable ordering of source/status/sample lists. Creation time is excluded because retries may recreate an otherwise identical envelope; measurement times and all other semantic fields remain included. The hash is an application-specific canonical format, not an RFC 8785 implementation or an authentication mechanism.
+
+The server accepts repeated identity/hash pairs as duplicates and rejects changed content under an existing identity. A receipt includes the full batch identity, matching hash, `persisted=true`, accepted/duplicate status, and server receipt time. The publisher must check the match before recording acknowledgement. A validated receipt structure alone does not prove persistence; only a trusted authenticated server can issue that acknowledgement after its database transaction commits.
+
+## Legacy replay
+
+The adapter accepts the existing `health-v1` envelope, including optional local predictions. Local predictions are deliberately excluded from the new operational payload. Cluster and job IDs must be supplied by the operator. Missing GPU identity requires an explicit known index; it is never silently assumed to be zero.
+
+Legacy sample IDs are deterministically derived from cluster, run, node, GPU, and the original numeric timestamp. The adapter creates a stable import session for the cluster/run, preserves legacy batch sequences, and leaves unknown collector sequences and creation times null. Run IDs must identify the same real experiment across repeated imports; reuse across unrelated experiments will produce conflicts rather than safe separation.
+
+Legacy start/end metadata describes the minimum and maximum sample timestamps inclusively. The adapter advances the end by one representable floating-point value to preserve the last sample in a half-open window; these imported extents do not reconstruct the producer's original five-second boundaries. Node completeness is unknown, so imported sources are partial. The final flag stays false because an individual old batch does not establish experiment completion.
+
+Missing metric values stay null with historical-quality reasons. A joined legacy step duration stays available for comparison but is flagged when its observation time is unknown. Replay must never generate live notifications. These historical limitations are explicit exceptions; new live producers must provide actual sequences, creation time, and causal step observations.

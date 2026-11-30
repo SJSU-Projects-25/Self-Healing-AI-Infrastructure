@@ -1,0 +1,453 @@
+{
+  "$defs": {
+    "Source": {
+      "additionalProperties": false,
+      "properties": {
+        "node_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[\\w.:-]+$",
+          "title": "Node Id",
+          "type": "string"
+        },
+        "gpu_index": {
+          "maximum": 2147483647,
+          "minimum": -1,
+          "title": "Gpu Index",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "node_id",
+        "gpu_index"
+      ],
+      "title": "Source",
+      "type": "object"
+    },
+    "SourceStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "node_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[\\w.:-]+$",
+          "title": "Node Id",
+          "type": "string"
+        },
+        "gpu_index": {
+          "maximum": 2147483647,
+          "minimum": -1,
+          "title": "Gpu Index",
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "complete",
+            "partial",
+            "missing"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "node_id",
+        "gpu_index",
+        "status"
+      ],
+      "title": "SourceStatus",
+      "type": "object"
+    },
+    "TelemetrySample": {
+      "additionalProperties": false,
+      "properties": {
+        "node_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[\\w.:-]+$",
+          "title": "Node Id",
+          "type": "string"
+        },
+        "gpu_index": {
+          "maximum": 2147483647,
+          "minimum": -1,
+          "title": "Gpu Index",
+          "type": "integer"
+        },
+        "sample_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[\\w.:-]+$",
+          "title": "Sample Id",
+          "type": "string"
+        },
+        "collector_session_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[\\w.:-]+$",
+          "title": "Collector Session Id",
+          "type": "string"
+        },
+        "sample_sequence": {
+          "anyOf": [
+            {
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Sample Sequence"
+        },
+        "timestamp": {
+          "minimum": 0,
+          "title": "Timestamp",
+          "type": "number"
+        },
+        "polling_interval_actual": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Polling Interval Actual"
+        },
+        "gpu_util_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Gpu Util Pct"
+        },
+        "gpu_mem_used_mb": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Gpu Mem Used Mb"
+        },
+        "ib_port_xmit_data_delta": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Ib Port Xmit Data Delta"
+        },
+        "ib_port_rcv_data_delta": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Ib Port Rcv Data Delta"
+        },
+        "ib_port_xmit_packets_delta": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Ib Port Xmit Packets Delta"
+        },
+        "ib_port_rcv_packets_delta": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Ib Port Rcv Packets Delta"
+        },
+        "ib_port_xmit_wait_delta": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Ib Port Xmit Wait Delta"
+        },
+        "ib_port_xmit_discards_delta": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Ib Port Xmit Discards Delta"
+        },
+        "ib_sq_num_rnr_delta": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Ib Sq Num Rnr Delta"
+        },
+        "ib_sq_num_to_delta": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Ib Sq Num To Delta"
+        },
+        "ddp_step_time_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Ddp Step Time Ms"
+        },
+        "step_time_observed_at": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Step Time Observed At"
+        },
+        "quality": {
+          "additionalProperties": {
+            "enum": [
+              "warmup",
+              "not_collected",
+              "read_error",
+              "counter_reset",
+              "counter_saturated",
+              "legacy_unknown",
+              "legacy_alignment_unknown"
+            ],
+            "type": "string"
+          },
+          "propertyNames": {
+            "enum": [
+              "gpu_util_pct",
+              "gpu_mem_used_mb",
+              "ib_port_xmit_data_delta",
+              "ib_port_rcv_data_delta",
+              "ib_port_xmit_packets_delta",
+              "ib_port_rcv_packets_delta",
+              "ib_port_xmit_wait_delta",
+              "ib_port_xmit_discards_delta",
+              "ib_sq_num_rnr_delta",
+              "ib_sq_num_to_delta",
+              "ddp_step_time_ms"
+            ]
+          },
+          "title": "Quality",
+          "type": "object"
+        }
+      },
+      "required": [
+        "node_id",
+        "gpu_index",
+        "sample_id",
+        "collector_session_id",
+        "sample_sequence",
+        "timestamp",
+        "polling_interval_actual",
+        "gpu_util_pct",
+        "gpu_mem_used_mb",
+        "ib_port_xmit_data_delta",
+        "ib_port_rcv_data_delta",
+        "ib_port_xmit_packets_delta",
+        "ib_port_rcv_packets_delta",
+        "ib_port_xmit_wait_delta",
+        "ib_port_xmit_discards_delta",
+        "ib_sq_num_rnr_delta",
+        "ib_sq_num_to_delta",
+        "ddp_step_time_ms",
+        "step_time_observed_at",
+        "quality"
+      ],
+      "title": "TelemetrySample",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "cluster_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[\\w.:-]+$",
+      "title": "Cluster Id",
+      "type": "string"
+    },
+    "run_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[\\w.:-]+$",
+      "title": "Run Id",
+      "type": "string"
+    },
+    "producer_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[\\w.:-]+$",
+      "title": "Producer Id",
+      "type": "string"
+    },
+    "producer_session_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[\\w.:-]+$",
+      "title": "Producer Session Id",
+      "type": "string"
+    },
+    "batch_sequence": {
+      "maximum": 9223372036854775807,
+      "minimum": 1,
+      "title": "Batch Sequence",
+      "type": "integer"
+    },
+    "schema_version": {
+      "const": "telemetry-v1",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "mode": {
+      "enum": [
+        "live",
+        "replay"
+      ],
+      "title": "Mode",
+      "type": "string"
+    },
+    "job_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[\\w.:-]+$",
+      "title": "Job Id",
+      "type": "string"
+    },
+    "window_start": {
+      "minimum": 0,
+      "title": "Window Start",
+      "type": "number"
+    },
+    "window_end": {
+      "minimum": 0,
+      "title": "Window End",
+      "type": "number"
+    },
+    "created_at": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Created At"
+    },
+    "final": {
+      "title": "Final",
+      "type": "boolean"
+    },
+    "expected_sources": {
+      "items": {
+        "$ref": "#/$defs/Source"
+      },
+      "maxItems": 256,
+      "minItems": 1,
+      "title": "Expected Sources",
+      "type": "array"
+    },
+    "source_status": {
+      "items": {
+        "$ref": "#/$defs/SourceStatus"
+      },
+      "maxItems": 256,
+      "minItems": 1,
+      "title": "Source Status",
+      "type": "array"
+    },
+    "samples": {
+      "items": {
+        "$ref": "#/$defs/TelemetrySample"
+      },
+      "maxItems": 2000,
+      "minItems": 1,
+      "title": "Samples",
+      "type": "array"
+    }
+  },
+  "required": [
+    "cluster_id",
+    "run_id",
+    "producer_id",
+    "producer_session_id",
+    "batch_sequence",
+    "schema_version",
+    "mode",
+    "job_id",
+    "window_start",
+    "window_end",
+    "created_at",
+    "final",
+    "expected_sources",
+    "source_status",
+    "samples"
+  ],
+  "title": "TelemetryBatch",
+  "type": "object"
+}

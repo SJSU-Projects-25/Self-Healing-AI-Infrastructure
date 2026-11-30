@@ -108,6 +108,11 @@ def test_monitoring_shows_recorded_metrics_quality_and_sends_source_filters(fake
         assert fake_client.filters["node_id"] == "g8"
         assert fake_client.filters["gpu_index"] == 0
         assert fake_client.filters["end"] == pytest.approx(150.001)
+        next(item for item in page.radio if item.label == "Window position").set_value(
+            "Choose end time"
+        ).run()
+        assert not page.exception
+        assert fake_client.filters["end"] == 151.0
 
 
 def test_monitoring_empty_and_connection_error_are_actionable(fake_client):

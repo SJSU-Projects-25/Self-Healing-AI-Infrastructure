@@ -2,6 +2,8 @@
 
 from typing import Literal
 
+from pydantic import Field
+
 from lens.contracts.telemetry import WireModel
 
 
@@ -18,6 +20,13 @@ class SourceSummary(WireModel):
     low_count: int
     busy_count: int
     memory_peak_mib: float | None
+    gpu_models: list[str] = Field(default_factory=list)
+    gpu_uuids: list[str] = Field(default_factory=list)
+    capacity_count: int = 0
+    capacity_min_mib: float | None = None
+    capacity_max_mib: float | None = None
+    memory_pct_count: int = 0
+    memory_peak_pct: float | None = None
     packets_count: int
     packets_mean: float | None
     packets_peak: float | None

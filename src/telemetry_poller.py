@@ -108,7 +108,7 @@ def poll_gpu():
     Returns one dict per GPU on this node using nvidia-smi.
     Falls back gracefully if nvidia-smi is unavailable.
     """
-    query = "index,utilization.gpu,memory.used,memory.total"
+    query = "index,utilization.gpu,memory.used,memory.total,uuid,name"
     cmd = [
         "nvidia-smi",
         f"--query-gpu={query}",
@@ -123,7 +123,8 @@ def poll_gpu():
 
     results = []
     for line in out.strip().splitlines():
-        parts = [p.strip() for p in line.split(",")]
+        parts = next(csv.reader([line], skipinitialspace=True))
+        parts = [p.strip() for p in parts]
         if len(parts) < 4:
             continue
         try:
@@ -132,6 +133,8 @@ def poll_gpu():
                 "gpu_util_pct":     float(parts[1]),
                 "gpu_mem_used_mb":  float(parts[2]),
                 "gpu_mem_total_mb": float(parts[3]),
+                "gpu_uuid": parts[4] if len(parts) > 4 and parts[4] not in ("N/A", "[N/A]") else None,
+                "gpu_model": parts[5] if len(parts) > 5 and parts[5] not in ("N/A", "[N/A]") else None,
             })
         except ValueError:
             continue
@@ -215,6 +218,8 @@ def build_fieldnames():
         "gpu_util_pct",
         "gpu_mem_used_mb",
         "gpu_mem_total_mb",
+        "gpu_uuid",
+        "gpu_model",
     ]
 
     # IB absolute values
@@ -333,6 +338,8 @@ def run_poller(args):
                     "gpu_util_pct":            gpu["gpu_util_pct"],
                     "gpu_mem_used_mb":         gpu["gpu_mem_used_mb"],
                     "gpu_mem_total_mb":        gpu["gpu_mem_total_mb"],
+                    "gpu_uuid":                gpu.get("gpu_uuid"),
+                    "gpu_model":               gpu.get("gpu_model"),
                 }
 
                 # IB absolute values

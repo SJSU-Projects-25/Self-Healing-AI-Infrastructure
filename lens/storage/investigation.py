@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from sqlalchemy import Integer, and_, case, cast, func, select
+from sqlalchemy import Float, Integer, and_, case, cast, func, select
 
 from lens.contracts.investigation import Investigation
 from lens.storage.models import SampleRecord
@@ -89,6 +89,16 @@ def investigate(engine, cluster_id, run_id, *, start, end, node_id=None, gpu_ind
     table = SampleRecord.__table__
     gpu = _view_value("gpu_util_pct")
     memory = _view_value("gpu_mem_used_mb")
+    capacity = case(
+        (
+            table.c.gpu_context["memory_quality"].astext.is_(None),
+            cast(table.c.gpu_context["memory_total_mib"].astext, Float),
+        ),
+        else_=None,
+    )
+    memory_pct = case((capacity > 0, memory / capacity * 100), else_=None)
+    model = table.c.gpu_context["model"].astext
+    uuid = table.c.gpu_context["uuid"].astext
     packets = _rate("ib_port_xmit_packets_delta")
     wait = _rate("ib_port_xmit_wait_delta")
     step = _step()
@@ -120,6 +130,17 @@ def investigate(engine, cluster_id, run_id, *, start, end, node_id=None, gpu_ind
                     func.count(case((gpu < 10, 1))).label("low_count"),
                     func.count(case((gpu >= 80, 1))).label("busy_count"),
                     func.max(memory).label("memory_peak_mib"),
+                    func.array_agg(func.distinct(model))
+                    .filter(model.is_not(None))
+                    .label("gpu_models"),
+                    func.array_agg(func.distinct(uuid))
+                    .filter(uuid.is_not(None))
+                    .label("gpu_uuids"),
+                    func.count(capacity).label("capacity_count"),
+                    func.min(capacity).label("capacity_min_mib"),
+                    func.max(capacity).label("capacity_max_mib"),
+                    func.count(memory_pct).label("memory_pct_count"),
+                    func.max(memory_pct).label("memory_peak_pct"),
                     func.count(packets).label("packets_count"),
                     func.avg(packets).label("packets_mean"),
                     func.max(packets).label("packets_peak"),
@@ -161,7 +182,14 @@ def investigate(engine, cluster_id, run_id, *, start, end, node_id=None, gpu_ind
             .mappings()
             .all()
         )
-    sources = [dict(row) for row in summaries]
+    sources = [
+        {
+            **dict(row),
+            "gpu_models": sorted(row["gpu_models"] or []),
+            "gpu_uuids": sorted(row["gpu_uuids"] or []),
+        }
+        for row in summaries
+    ]
     points = [
         {
             **{k: v for k, v in row.items() if k != "bucket"},

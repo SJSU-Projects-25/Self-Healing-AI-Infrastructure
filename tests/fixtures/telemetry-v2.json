@@ -1,0 +1,57 @@
+{
+  "schema_version": "telemetry-v2",
+  "mode": "live",
+  "cluster_id": "sjsu",
+  "job_id": "example-job",
+  "run_id": "example-run",
+  "producer_id": "batcher",
+  "producer_session_id": "producer-1",
+  "batch_sequence": 1,
+  "window_start": 100.0,
+  "window_end": 105.0,
+  "created_at": 107.0,
+  "final": false,
+  "expected_sources": [
+    {
+      "node_id": "g8",
+      "gpu_index": 0
+    }
+  ],
+  "source_status": [
+    {
+      "node_id": "g8",
+      "gpu_index": 0,
+      "status": "complete"
+    }
+  ],
+  "samples": [
+    {
+      "sample_id": "sample-1",
+      "collector_session_id": "collector-1",
+      "sample_sequence": 0,
+      "timestamp": 100.5,
+      "node_id": "g8",
+      "gpu_index": 0,
+      "polling_interval_actual": 0.5,
+      "gpu_util_pct": 90.0,
+      "gpu_mem_used_mb": 1024.0,
+      "ib_port_xmit_data_delta": 100.0,
+      "ib_port_rcv_data_delta": 100.0,
+      "ib_port_xmit_packets_delta": 10.0,
+      "ib_port_rcv_packets_delta": 10.0,
+      "ib_port_xmit_wait_delta": 2.0,
+      "ib_port_xmit_discards_delta": 0.0,
+      "ib_sq_num_rnr_delta": 0.0,
+      "ib_sq_num_to_delta": 0.0,
+      "ddp_step_time_ms": 20.0,
+      "step_time_observed_at": 100.4,
+      "quality": {},
+      "gpu_context": {
+        "uuid": "GPU-example-0",
+        "model": "Example GPU",
+        "memory_total_mib": 12288.0,
+        "memory_quality": null
+      }
+    }
+  ]
+}

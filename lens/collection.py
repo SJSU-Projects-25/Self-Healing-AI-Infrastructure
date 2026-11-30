@@ -16,8 +16,8 @@ from uuid import uuid4
 
 from pydantic import TypeAdapter
 
-from lens.contracts import TelemetryBatch, parse_batch
-from lens.contracts.telemetry import METRICS, Identifier, Source, TelemetrySample
+from lens.contracts import TelemetryBatch, TelemetryBatchV2, parse_batch
+from lens.contracts.telemetry import METRICS, Identifier, Source, TelemetrySample, TelemetrySampleV2
 from lens.publisher import exclusive_state
 from lens.replay import write_batch
 
@@ -26,7 +26,7 @@ def digest(value):
     return hashlib.sha256(value).hexdigest()
 
 
-def convert_row(row, *, session, sequence, job_id):
+def convert_row(row, *, session, sequence, job_id, include_context=False):
     if row.get("job_id") != job_id:
         raise ValueError("CSV job_id differs from the configured job")
     timestamp = float(row["timestamp"])
@@ -63,7 +63,7 @@ def convert_row(row, *, session, sequence, job_id):
     if interval is not None and (not math.isfinite(interval) or interval <= 0):
         interval = None
     sample_id = digest(json.dumps([session, node, gpu, timestamp], allow_nan=False).encode())
-    return {
+    sample = {
         **values,
         "sample_id": sample_id,
         "collector_session_id": session,
@@ -75,6 +75,34 @@ def convert_row(row, *, session, sequence, job_id):
         "step_time_observed_at": observed,
         "quality": quality,
     }
+    if include_context:
+        context = None
+        if gpu != -1:
+            raw = row.get("gpu_mem_total_mb", "").strip()
+            total, reason = None, "not_collected"
+            if raw:
+                try:
+                    total = float(raw)
+                    if (
+                        not math.isfinite(total)
+                        or total <= 0
+                        or (
+                            values["gpu_mem_used_mb"] is not None
+                            and values["gpu_mem_used_mb"] > total
+                        )
+                    ):
+                        raise ValueError("Invalid capacity")
+                    reason = None
+                except ValueError:
+                    total, reason = None, "read_error"
+            context = {
+                "uuid": row.get("gpu_uuid", "").strip() or None,
+                "model": row.get("gpu_model", "").strip() or None,
+                "memory_total_mib": total,
+                "memory_quality": reason,
+            }
+        sample["gpu_context"] = context
+    return sample
 
 
 class BatchProducer:
@@ -89,6 +117,7 @@ class BatchProducer:
         sources,
         mode="live",
         batch_seconds=5.0,
+        schema_version="telemetry-v1",
     ):
         for value in (cluster_id, run_id, job_id):
             TypeAdapter(Identifier).validate_python(value)
@@ -103,6 +132,9 @@ class BatchProducer:
         ) != len(expected):
             raise ValueError("Supply 1 to 256 distinct expected sources")
         self.output = output
+        if schema_version not in ("telemetry-v1", "telemetry-v2"):
+            raise ValueError("Unsupported telemetry schema")
+        self.schema_version = schema_version
         self._verified_outputs = {}
         self.config = {
             "cluster_id": cluster_id,
@@ -112,6 +144,9 @@ class BatchProducer:
             "mode": mode,
             "batch_seconds": batch_seconds,
         }
+        # Existing V1 state must remain restart-compatible.
+        if schema_version != "telemetry-v1":
+            self.config["schema_version"] = schema_version
         self.connection = sqlite3.connect(state)
         self.connection.row_factory = sqlite3.Row
         self.connection.execute("PRAGMA synchronous=FULL")
@@ -190,9 +225,13 @@ class BatchProducer:
                     session=session,
                     sequence=sequence,
                     job_id=self.config["job_id"],
+                    include_context=self.schema_version == "telemetry-v2",
                 )
                 # Use the public contract before committing a source cursor.
-                sample = TelemetrySample.model_validate(sample).model_dump(mode="json")
+                sample_type = (
+                    TelemetrySampleV2 if self.schema_version == "telemetry-v2" else TelemetrySample
+                )
+                sample = sample_type.model_validate(sample).model_dump(mode="json")
                 if {
                     "node_id": sample["node_id"],
                     "gpu_index": sample["gpu_index"],
@@ -251,9 +290,12 @@ class BatchProducer:
                 ).fetchone()[0]
                 samples = [json.loads(row["payload"]) for row in rows]
                 present = {(s["node_id"], s["gpu_index"]) for s in samples}
-                batch = TelemetryBatch.model_validate(
+                batch_type = (
+                    TelemetryBatchV2 if self.schema_version == "telemetry-v2" else TelemetryBatch
+                )
+                batch = batch_type.model_validate(
                     {
-                        "schema_version": "telemetry-v1",
+                        "schema_version": self.schema_version,
                         "mode": self.config["mode"],
                         "cluster_id": self.config["cluster_id"],
                         "run_id": self.config["run_id"],
@@ -335,6 +377,9 @@ def main(argv=None):
         help="Expected node_id:gpu_index; repeat per source",
     )
     parser.add_argument("--mode", choices=("live", "replay"), default="live")
+    parser.add_argument(
+        "--schema-version", choices=("telemetry-v1", "telemetry-v2"), default="telemetry-v1"
+    )
     parser.add_argument("--batch-seconds", type=float, default=5.0)
     parser.add_argument("--grace-seconds", type=float, default=2.0)
     parser.add_argument(
@@ -360,6 +405,7 @@ def main(argv=None):
                 sources=sources,
                 mode=args.mode,
                 batch_seconds=args.batch_seconds,
+                schema_version=args.schema_version,
             )
             if any(
                 Path(row[0]).parent != args.run_dir.resolve()

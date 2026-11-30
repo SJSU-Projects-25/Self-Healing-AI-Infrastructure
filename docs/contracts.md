@@ -2,6 +2,18 @@
 
 `telemetry-v1` is the versioned producer-to-server data format. The ingestion API validates batches, commits them to PostgreSQL as pending work, and then issues matching durable receipts. The executable types are in `lens/contracts/telemetry.py`, with a generated [JSON Schema](schemas/telemetry-v1.schema.json), a [complete example](../tests/fixtures/telemetry-v1.json), and [API setup instructions](ingestion.md).
 
+The same endpoint also accepts `telemetry-v2`, which adds observed GPU identity and capacity. Its [JSON Schema](schemas/telemetry-v2.schema.json) and [example](../tests/fixtures/telemetry-v2.json) are separate; v1 parsing, normalized payloads and semantic hashes remain unchanged. Deploy the new API and database migration before enabling v2 publishers. An old API rejects v2 explicitly.
+
+## GPU context in v2
+
+Each v2 sample requires a nullable `gpu_context`. A present context contains nullable `uuid`, `model`, `memory_total_mib`, and `memory_quality`. Model and UUID are bounded display strings, not a guarantee of scheduler ownership or globally unique placement. An unknown GPU index cannot carry device context. Memory capacity is positive MiB, matching the poller's `nvidia-smi` memory values despite the older CSV header's `_mb` suffix. A missing capacity requires `not_collected` or `read_error`; a present flagged capacity is excluded from calculations. Reliable used memory cannot exceed reliable capacity.
+
+Context is captured beside each sample, participates in its batch hash, and is indexed atomically with the raw payload and receipt. Changed context under an existing sample identity is a conflict, not a metadata update. Migration `0003_gpu_context` adds a nullable JSONB column, leaving historical v1 samples unknown. Downgrading removes only that projection; re-upgrading restores v2 context from each sample's original raw batch. Rollback to a v1-only API requires stopping v2 producers first.
+
+The investigation response reports distinct models/UUIDs, observed capacity range, eligible counts and peak matched memory percentage per node/GPU in the selected window and ingestion snapshot. Percentages are computed for each reliable used/capacity pair before taking the maximum; dividing unrelated peaks would be incorrect. Device/capacity changes remain visible instead of collapsing the window into one current hardware label. The paginated `/telemetry` endpoint retains its v1-compatible measurement projection; the investigation endpoint supplies device context summaries. No missing context is inferred from hostnames or current hardware inventory.
+
+The CSV batcher opts in with `--schema-version telemetry-v2`; its default remains v1 for existing deployments. Version choice is persisted in producer state, so changing a running producer's schema requires a new state/output and deliberate run/session handling. The updated poller adds `gpu_uuid` and `gpu_model` columns to new CSVs and retains existing memory capacity. Older CSVs can supply capacity while identity stays null. Reprocessing a historical CSV must use replay mode and a separate run ID; it must not modify the original capture's immutable samples.
+
 ## Identity and timestamps
 
 Batch identity consists of cluster ID, run ID, producer ID, producer session ID, and a positive batch sequence fitting a signed 64-bit integer. Job ID is metadata rather than globally unique identity. Producer restarts and collector restarts need stable persisted progress or distinct session IDs; retries must preserve identity. `mode` explicitly separates live and replay data.

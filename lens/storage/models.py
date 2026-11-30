@@ -152,6 +152,7 @@ class SampleRecord(Base):
     polling_interval_actual: Mapped[float | None] = mapped_column(Float)
     gpu_util_pct: Mapped[float | None] = mapped_column(Float)
     gpu_mem_used_mb: Mapped[float | None] = mapped_column(Float)
+    gpu_context: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     ib_port_xmit_data_delta: Mapped[float | None] = mapped_column(Float)
     ib_port_rcv_data_delta: Mapped[float | None] = mapped_column(Float)
     ib_port_xmit_packets_delta: Mapped[float | None] = mapped_column(Float)

@@ -7,7 +7,7 @@ import json
 import math
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
 
 MAX_BODY_BYTES = 1_048_576
 MAX_SAMPLES = 2_000
@@ -203,6 +203,53 @@ class TelemetryBatch(BatchIdentity):
         return hashlib.sha256(self.canonical_bytes()).hexdigest()
 
 
+DeviceText = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[^\x00-\x1f\x7f]+$")]
+
+
+class GPUContext(WireModel):
+    """Device facts observed beside a sample, not a cluster inventory assertion."""
+
+    uuid: DeviceText | None
+    model: DeviceText | None
+    memory_total_mib: Annotated[float, Field(gt=0)] | None
+    memory_quality: Literal["not_collected", "read_error"] | None
+
+    @model_validator(mode="after")
+    def require_capacity_quality(self) -> Self:
+        if self.memory_total_mib is None and self.memory_quality is None:
+            raise ValueError("Missing memory capacity requires a quality reason")
+        return self
+
+
+class TelemetrySampleV2(TelemetrySample):
+    gpu_context: GPUContext | None
+
+    @model_validator(mode="after")
+    def check_device_context(self) -> Self:
+        if self.gpu_index == -1 and self.gpu_context is not None:
+            raise ValueError("Unknown GPU index cannot carry device context")
+        context = self.gpu_context
+        if (
+            context is not None
+            and context.memory_total_mib is not None
+            and context.memory_quality is None
+            and self.gpu_mem_used_mb is not None
+            and "gpu_mem_used_mb" not in self.quality
+            and self.gpu_mem_used_mb > context.memory_total_mib
+        ):
+            raise ValueError("Reliable used memory cannot exceed device capacity")
+        return self
+
+
+class TelemetryBatchV2(TelemetryBatch):
+    schema_version: Literal["telemetry-v2"]
+    samples: Annotated[list[TelemetrySampleV2], Field(min_length=1, max_length=MAX_SAMPLES)]
+
+
+Batch = Annotated[TelemetryBatch | TelemetryBatchV2, Field(discriminator="schema_version")]
+_batch_adapter = TypeAdapter(Batch)
+
+
 class BatchReceipt(BatchIdentity):
     persisted: Literal[True]
     status: Literal["accepted", "duplicate"]
@@ -259,5 +306,5 @@ def parse_json_object(body: bytes) -> dict[str, object]:
     return data
 
 
-def parse_batch(body: bytes) -> TelemetryBatch:
-    return TelemetryBatch.model_validate(parse_json_object(body))
+def parse_batch(body: bytes) -> TelemetryBatch | TelemetryBatchV2:
+    return _batch_adapter.validate_python(parse_json_object(body))

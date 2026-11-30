@@ -12,7 +12,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.exc import SQLAlchemyError
 
 from lens.api.requests import BoundedJSONRoute
-from lens.contracts import BatchReceipt, TelemetryBatch
+from lens.contracts import Batch, BatchReceipt
 from lens.settings import Settings
 from lens.storage.database import make_engine
 from lens.storage.ingestion import BatchStore, IngestionConflict, Publisher
@@ -108,7 +108,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         },
     )
     def accept_batch(
-        batch: TelemetryBatch,
+        batch: Batch,
         publisher: Annotated[Publisher, Depends(authenticate)],
         store: Annotated[BatchStore, Depends(get_store)],
     ):

@@ -2,7 +2,7 @@ from sqlalchemy import Engine, create_engine
 
 from lens.settings import Settings
 
-SCHEMA_REVISION = "0002_telemetry_queries"
+SCHEMA_REVISION = "0003_gpu_context"
 
 
 def make_engine(settings: Settings) -> Engine:

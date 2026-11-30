@@ -1,12 +1,12 @@
 # LENS Implementation Backlog
 
-Date: November 30, 2026. Architecture status: proposed for approval. See [the system design](implementation-plan.md) for data semantics and operational policies.
+Date: November 30, 2026. Architecture status: approved to begin implementation. Commits require separate explicit approval. See [the system design](implementation-plan.md) for data semantics and operational policies.
 
 Each numbered item is a reviewable work package. Some packages intentionally contain more than one commit: contracts, behavior, and integration should remain easy to review. Commit messages below are proposed messages, not a claim that implementation exists. Update this file with actual status, validation evidence, and commit IDs as work completes.
 
 ## 1 Planning baseline
 
-Status: documentation prepared. No application implementation is included.
+Status: initial planning baseline is present in commit `2ecdbe9`; implementation progress follows below.
 
 - Commit: `docs: define LENS architecture and implementation backlog`.
 - Deliverables: this backlog and the architecture, decisions, contracts, deployment constraints, and release gates.
@@ -15,6 +15,8 @@ Status: documentation prepared. No application implementation is included.
 ## 2 Reproducible development and model baseline
 
 Dependencies: architecture approval.
+
+Status: implemented for review, uncommitted. The locked environment, developer commands, trusted-model manifest, small regression fixture, and non-root development container are present. All 46 tests pass locally and in a Linux amd64 container. Full replay also passes in both environments: 946 healthy and 494 contention predictions, with all 1,440 sample identities preserved through conversion of its 72 batches and repeated imports. See [development commands](development.md).
 
 - Commit: `build: add locked Python environments and developer checks`.
 - Add package metadata and separate dependency groups for collector/publisher, API, inference, dashboard, testing, and model training. Preserve the verified model runtime; lock resolved transitive versions.
@@ -27,6 +29,8 @@ Dependencies: architecture approval.
 
 Dependencies: architecture approval and Madhu's deployed workload/scripts.
 
+Status: awaiting the missing canonical instrumented workload; no Slurm behavior has been changed. Recorded experiments support local implementation in the meantime.
+
 - Commit: `fix(hpc): reconcile live runner paths and version experiment workload`.
 - Recover the missing instrumented DDP workload; make the checked-in submission script call the correct runner. Preserve experiment semantics and native CUDA/NCCL/IB integration.
 - Commit: `fix(hpc): validate prerequisites and preserve workload exit status`.
@@ -38,6 +42,8 @@ Dependencies: architecture approval and Madhu's deployed workload/scripts.
 
 Dependencies: package baseline. HPC recovery is not required for local work.
 
+Status: implemented for review, uncommitted. `telemetry-v1`, strict parsing, source/sample identity, quality reasons, semantic hashing, receipt validation, JSON Schema, and a model-independent `health-v1` adapter/CLI are covered by tests. Unknown historical GPU identity requires an explicit assumption; unknown step observation time stays flagged. See [the contract](contracts.md).
+
 - Commit: `feat(contracts): define versioned telemetry batches and identities`.
 - Specify the envelope/sample/step schemas, stable identities, UTC time precision, null/quality handling, canonical semantic hash, request limits, receipt response, and job lifecycle metadata.
 - Commit: `feat(replay): adapt legacy batches to the ingestion contract`.
@@ -47,6 +53,8 @@ Dependencies: package baseline. HPC recovery is not required for local work.
 ## 5 PostgreSQL storage and ingestion API
 
 Dependencies: contract.
+
+Status: next implementation package after review of the foundation. No database or HTTP service has been implemented yet.
 
 - Commit: `feat(storage): add PostgreSQL schema and versioned migrations`.
 - Add runs, immutable batch receipts, durable processing state, model metadata, and required uniqueness constraints. Add derived tables when their consumer is implemented rather than designing unused repositories.
@@ -179,6 +187,6 @@ These are dependency tracks, not instructions to use parallel agents. Local API/
 
 Keep each commit focused on one observable capability or fix; separate broad mechanical moves from behavior changes. Run checks appropriate to the changed surface before committing and record material validation in the commit/PR description. Maintain passing migrations and a runnable documented path at every integration checkpoint.
 
-Use the proposed Conventional Commit style with clear scope and concrete behavior. Split a package if its diff is no longer understandable independently. Stage explicit task files, inspect the staged diff, and preserve unrelated changes. Do not silently amend published work, push, merge, or deploy infrastructure as part of a local code commit. Link completed work to its actual commit ID here or in the project tracker.
+Before each Git commit, present the concrete changes, validation results, and proposed message, and wait for the user's explicit approval. Approval of implementation, the architecture, or a previous commit is not approval for the next commit. Use concise, factual messages describing the actual change, without promotional language, generic filler, or unsolicited AI attribution. Conventional Commit prefixes are optional when they clarify the change. Split a package if its diff is no longer understandable independently. Stage explicit task files, inspect the staged diff, and preserve unrelated changes. Do not silently amend published work, push, merge, or deploy infrastructure as part of a local code commit. Link completed work to its actual commit ID here or in the project tracker.
 
 Proposed coordination: Ashish owns application/deployment integration, Madhu supplies canonical HPC scripts and helps validate live collection, and Saim reviews feature/model changes and independent evaluation. These assignments need team agreement; they are not instructions sent to teammates.

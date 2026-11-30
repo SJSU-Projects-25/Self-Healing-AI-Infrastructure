@@ -1,0 +1,87 @@
+# HPC to laptop demo
+
+This workflow runs the existing synthetic DDP workload and standard-library poller on two allocated P100 nodes, produces five-second JSON batches on the login node, forwards them over HTTPS, and charts the committed data locally. It requires no AWS resources or GPU-worker internet access. It demonstrates raw telemetry delivery, including measured GPU activity and IB counters; it does not demonstrate validated contention detection or incident alerts.
+
+```text
+Two Slurm GPU nodes: training + CSV poller
+  -> shared per-run directory
+  -> finite login-node batcher + publisher
+  -> Cloudflare Quick Tunnel HTTPS
+  -> local FastAPI -> PostgreSQL -> local Streamlit
+```
+
+## Verified branch state
+
+On November 30, `origin/add-label-data-dashboard` was an ancestor of `origin/main`, 16 commits behind and zero ahead. Madhu's `2b6e5d6` and `cd7501b` live-script changes were already in main. Saim's `eb9d4be` retrained artifacts were also in main. No fetched branch contained `ddp_comm_workload_instrumented.py`. The current account could not read Madhu's private `/home/018291533/lens_poc` directory. The demo therefore uses the existing `src/ddp_workload.py`, without fabricating a replacement for the missing workload or injecting IB stress.
+
+## Start local services and the tunnel
+
+Follow [monitoring setup](monitoring.md) for database secrets and the separate publisher/reader credentials. Start Docker and run:
+
+```bash
+export LOCAL_UID="$(id -u)" LOCAL_GID="$(id -g)"
+docker compose -p lens-local-ingestion --profile dashboard up -d --wait dashboard
+docker compose -p lens-local-ingestion -f compose.yaml -f compose.demo.yaml up -d --no-deps tunnel
+docker compose -p lens-local-ingestion -f compose.yaml -f compose.demo.yaml logs tunnel
+```
+
+The tunnel logs contain a `https://…trycloudflare.com` URL. Its `/health/ready` path should return 200 from the login node. The publisher endpoint is that URL plus `/api/v1/batches`. This explicitly exposes the API through Cloudflare, which relays its telemetry and authentication headers. The database and Streamlit UI remain local. API reads and writes still require their separate bearer credentials; health and API documentation routes are public. Keep the laptop awake and Docker/tunnel running during the demo.
+
+[Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) require no account, are temporary, change hostname when recreated, and have no uptime guarantee. The demo uses HTTP/2 to the tunnel edge, normal certificate verification, and a pinned official container digest. An ngrok HTTPS endpoint can be supplied instead; the publisher sends a non-browser user agent and warning-skip header. It never follows redirects carrying credentials.
+
+Stop public exposure afterward:
+
+```bash
+docker compose -p lens-local-ingestion -f compose.yaml -f compose.demo.yaml stop tunnel
+```
+
+Do not use `--remove-orphans` in another Compose command while relying on the tunnel.
+
+## Files and runtime on HPC
+
+Use your own private demo directory, referred to as `$DEMO_ROOT` below. Upload these source files, preserving their relative paths:
+
+- `lens/__init__.py`, `lens/contracts/`, `lens/replay.py`, `lens/collection.py`, `lens/publisher.py`;
+- `src/telemetry_poller.py` and `src/ddp_workload.py`;
+- `scripts/start_hpc_demo.sh`, `scripts/submit_hpc_demo.sh`, `scripts/run_hpc_demo_node.sh`, `scripts/run_demo_gateway.py`.
+
+The login-side Python must be 3.11 with Pydantic 2. The verified site environment was `/fs/atipa/app/rl9.x/python3/3.11.7/bin/activate`, providing Python 3.11.13, Pydantic 2.10.6, and PyTorch 2.6.0+cu124. Workers run only the existing collector and PyTorch workload. No worker package installation or network changes are required.
+
+Create a dedicated publisher credential using `lens-admin create-publisher`, then transfer its token privately over SSH to `$DEMO_ROOT/publisher_token`, mode `0600`. Do not paste tokens into shell history, source files, or chat. Save the current HTTPS batch endpoint in `$DEMO_ROOT/demo_endpoint`; this URL is not the token. The currently prepared host/path/credential ID are recorded locally in ignored `secrets/hpc_demo.json`, with the endpoint also in `secrets/demo_endpoint`.
+
+The short runner uses `/tmp/lens-demo-<uid>-<jobid>` for SQLite state because this cluster's home directory is NFS. Never place active SQLite state or lock files on NFS. Keep that local state and the shared raw/batch files for retries. This demo is not a guarantee of state recovery after login-node replacement or `/tmp` cleanup; preserve/restore closed state databases when extending it into a persistent publisher. Confirm site policy before operating a long-running gateway service. This runner is finite and exits after the allocation completes or its deadline expires.
+
+## Run again
+
+In the HPC login shell:
+
+```bash
+bash "$DEMO_ROOT/scripts/start_hpc_demo.sh"
+# Or pass a replacement HTTPS batch URL as its first argument.
+```
+
+The script requests two P100 GPUs for at most three minutes, with 8 GiB memory and two CPUs per node. It does not pin a node list. It collects an idle period, runs a bounded synthetic training phase, then records the return to idle. GPU scheduling may delay startup. Ctrl-C stops the foreground gateway; use `scancel JOB_ID` separately to release an unwanted allocation. Check `squeue -u "$USER"` and `sacct -j JOB_ID --format=JobID,State,ExitCode,Elapsed`.
+
+Open <http://127.0.0.1:8501>, refresh the run list, select `hpc-demo-JOB_ID`, and enable **Auto refresh**. GPU/memory/network charts should update. The existing workload reports running-average step timing rather than timestamped completed steps, so the new batcher leaves step observations unavailable. It never turns that running average into an instantaneous causal step metric. Original IB counter units are preserved; activity on a port is not proof of contention or exclusive job attribution.
+
+After collection ends, **stale** is expected. To inspect the completed recording later, choose **Window position → Choose end time**, whose initial value uses the run's last measurement, or select a wider time window. This slice has no completed-job lifecycle state in the API.
+
+## Batching and delivery behavior
+
+`python -m lens.collection` / `lens-batch` incrementally reads complete newline-terminated CSV records, persists offsets and source/session identities with samples, and creates validated `telemetry-v1` batches without loading a model. A durable SQLite outbox precedes atomic publication of closed `batch_*.json` files. Missing sources are explicit; late observations produce another uniquely sequenced batch for their original window. Restart resumes the same identities. Truncation or changed prefix/cursor data stops collection rather than silently reusing progress. Input files must remain append-only poller-format CSVs; quoted multiline records and arbitrary edits to earlier contents are unsupported. The source-file import session is assigned by this adapter, not a claim that the original poller recorded its process identity.
+
+`--once` reads a completed source and flushes its remaining rows, including the final partial time window. Do not use it while the source is still writing. Source completion markers are written only after the node wrapper closes its collector. Empty windows produce no batch; if every row was already published, an additional empty lifecycle/final event is not synthesized. The native batcher uses a conservative 256 MiB state/spool budget; the finite gateway demo's small allocation bounds its input volume.
+
+`python -m lens.publisher` / `lens-publish` reads completed files, POSTs their validated content, verifies the durable receipt's full identity/hash/status, and only then commits its local acknowledgement ledger. A lost reply can safely cause a duplicate POST. Authentication/conflict errors stop delivery; network/429/server errors retain inputs and retry with capped backoff. No input file is deleted. A local process lock prevents two publishers sharing one ledger. The ledger is scoped to the endpoint, so a changed tunnel URL resends safely and relies on server deduplication. Failed files are retained for inspection; automatic quarantine, fair scheduling across runs, archive retention, and production disk management remain package 8 work.
+
+Legacy `health-v1` batches can be forwarded with explicit cluster/job/GPU flags only after their writer stops (`--once`). They retain replay mode and historical alignment warnings. Watching Madhu's non-atomic legacy JSON outputs directly is deliberately unsupported. Use the new batcher for live delivery.
+
+## Validation and current limitations
+
+Verified live run: Slurm job `176952` completed on `g2.hpc.coe` and `g4.hpc.coe` in 2 minutes 22 seconds. Each source CSV contained 278 measurements; 556 distinct sample IDs were emitted in 29 batches, including the final partial batch, and stored through the public HTTPS route. GPU utilization ranged from 0 to 100%; IB wait counters were present. Restarting the completed gateway reused its state without creating another batch or sample. The run artifacts and count reconciliation are retained locally under ignored `spool/hpc-demo-176952/`. No GPUs remain allocated by that completed job.
+
+The new unit tests cover complete-record reads, restart identity, crash/outbox recovery, delayed sources, final flush, truncation, unsafe step alignment, receipt mismatch, acknowledgement loss, credential redaction, single-writer locks, and HTTPS URL validation. The separate disposable PostgreSQL suite continues to validate storage and queries.
+
+The container suite reported 113 passing tests and the frozen-model failure described below. This includes an actual PostgreSQL test where CSV-to-publisher delivery commits remotely, loses the reply, restarts, receives the duplicate receipt, and stores only one sample. The minimal publisher image builds and runs both CLI entry points without ML/API dependencies. Streamlit rendering checks verify the real HPC recording; selecting its default historical end time includes all 556 samples and shows four charts, with step timing explicitly unavailable.
+
+The merged main branch currently has one pre-existing frozen-model regression failure: Saim's `model/health_random_forest.joblib` hash differs from `model/baseline-manifest.json`. The new transport does not load either artifact. Validate and version the retrained bundle separately rather than changing the expected hash merely to make the check pass. Corrected causal features, external inference, incident confirmation/resolution, and alerts remain later work.

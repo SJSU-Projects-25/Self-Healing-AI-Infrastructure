@@ -348,6 +348,7 @@
       "type": "string"
     },
     "batch_sequence": {
+      "maximum": 9223372036854775807,
       "minimum": 1,
       "title": "Batch Sequence",
       "type": "integer"

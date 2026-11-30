@@ -16,7 +16,7 @@ Status: initial planning baseline is present in commit `2ecdbe9`; implementation
 
 Dependencies: architecture approval.
 
-Status: implemented for review, uncommitted. The locked environment, developer commands, trusted-model manifest, small regression fixture, and non-root development container are present. All 46 tests pass locally and in a Linux amd64 container. Full replay also passes in both environments: 946 healthy and 494 contention predictions, with all 1,440 sample identities preserved through conversion of its 72 batches and repeated imports. See [development commands](development.md).
+Status: completed in commit `8f56388`. The locked environment, developer commands, trusted-model manifest, small regression fixture, and non-root development container are present. At that checkpoint, all 46 tests passed locally and in a Linux amd64 container. Full replay also passed in both environments: 946 healthy and 494 contention predictions, with all 1,440 sample identities preserved through conversion of its 72 batches and repeated imports. See [development commands](development.md).
 
 - Commit: `build: add locked Python environments and developer checks`.
 - Add package metadata and separate dependency groups for collector/publisher, API, inference, dashboard, testing, and model training. Preserve the verified model runtime; lock resolved transitive versions.
@@ -42,7 +42,7 @@ Status: awaiting the missing canonical instrumented workload; no Slurm behavior 
 
 Dependencies: package baseline. HPC recovery is not required for local work.
 
-Status: implemented for review, uncommitted. `telemetry-v1`, strict parsing, source/sample identity, quality reasons, semantic hashing, receipt validation, JSON Schema, and a model-independent `health-v1` adapter/CLI are covered by tests. Unknown historical GPU identity requires an explicit assumption; unknown step observation time stays flagged. See [the contract](contracts.md).
+Status: completed in commit `8f56388`. `telemetry-v1`, strict parsing, source/sample identity, quality reasons, semantic hashing, receipt validation, JSON Schema, and a model-independent `health-v1` adapter/CLI are covered by tests. Unknown historical GPU identity requires an explicit assumption; unknown step observation time stays flagged. The ingestion package additionally bounds batch sequences to signed 64-bit storage. See [the contract](contracts.md).
 
 - Commit: `feat(contracts): define versioned telemetry batches and identities`.
 - Specify the envelope/sample/step schemas, stable identities, UTC time precision, null/quality handling, canonical semantic hash, request limits, receipt response, and job lifecycle metadata.
@@ -54,7 +54,7 @@ Status: implemented for review, uncommitted. `telemetry-v1`, strict parsing, sou
 
 Dependencies: contract.
 
-Status: next implementation package after review of the foundation. No database or HTTP service has been implemented yet.
+Status: implemented for review, uncommitted. PostgreSQL migrations create runs, hashed/scoped/revocable publisher credentials, and the durable batch inbox. The authenticated API returns receipts only after commit, treats identical retries as duplicates, rejects conflicts, and exposes liveness/readiness. A local Compose stack and native admin commands are documented in [local ingestion](ingestion.md). The full Linux amd64 suite passes all 77 tests against PostgreSQL 18; local checks pass 63 tests and explicitly skip the 14 PostgreSQL tests without a configured disposable database. Real HTTP replay stored all 72 batches and 1,440 samples. A real database stop/restart returned retryable failures during the outage and recovered the original receipt afterward. Inference, sample normalization, and query endpoints remain subsequent packages.
 
 - Commit: `feat(storage): add PostgreSQL schema and versioned migrations`.
 - Add runs, immutable batch receipts, durable processing state, model metadata, and required uniqueness constraints. Add derived tables when their consumer is implemented rather than designing unused repositories.
@@ -65,6 +65,8 @@ Status: next implementation package after review of the foundation. No database 
 ## 6 First containerized vertical slice
 
 Dependencies: storage/API and replay adapter.
+
+Status: API/PostgreSQL Compose services, one-shot migration, persistent application volume, private local secret files, and a separate temporary database test stack are included with package 5. Database-backed query endpoints and the first Streamlit chart are next; this vertical slice is not yet complete.
 
 - Commit: `build(containers): add API and PostgreSQL development stack`.
 - Add app image, PostgreSQL service, persistent volume, one-shot migrations, health checks, and test/replay profiles. Pin supported image versions; record digests for releases.

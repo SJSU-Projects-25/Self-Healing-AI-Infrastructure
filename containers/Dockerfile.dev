@@ -3,14 +3,13 @@ FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f44
 
 COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_LINK_MODE=copy \
-    UV_COMPILE_BYTECODE=1 \
     PATH="/app/.venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --extra inference --no-install-project
+RUN uv sync --locked --extra inference --extra api --no-install-project
 COPY . .
-RUN uv sync --locked --extra inference \
+RUN uv sync --locked --extra inference --extra api \
     && useradd --create-home --uid 10001 lens \
     && chown -R lens:lens /app
 USER lens

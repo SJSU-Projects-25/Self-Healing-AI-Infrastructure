@@ -1,10 +1,10 @@
 # Telemetry ingestion contract
 
-`telemetry-v1` is the versioned producer-to-server data format. The initial implementation validates batches and matching durable receipts; server persistence and receipt issuance are separate upcoming work. The executable types are in `lens/contracts/telemetry.py`, with a generated [JSON Schema](schemas/telemetry-v1.schema.json) and a [complete example](../tests/fixtures/telemetry-v1.json).
+`telemetry-v1` is the versioned producer-to-server data format. The ingestion API validates batches, commits them to PostgreSQL as pending work, and then issues matching durable receipts. The executable types are in `lens/contracts/telemetry.py`, with a generated [JSON Schema](schemas/telemetry-v1.schema.json), a [complete example](../tests/fixtures/telemetry-v1.json), and [API setup instructions](ingestion.md).
 
 ## Identity and timestamps
 
-Batch identity consists of cluster ID, run ID, producer ID, producer session ID, and a positive batch sequence. Job ID is metadata rather than globally unique identity. Producer restarts and collector restarts need stable persisted progress or distinct session IDs; retries must preserve identity. `mode` explicitly separates live and replay data.
+Batch identity consists of cluster ID, run ID, producer ID, producer session ID, and a positive batch sequence fitting a signed 64-bit integer. Job ID is metadata rather than globally unique identity. Producer restarts and collector restarts need stable persisted progress or distinct session IDs; retries must preserve identity. `mode` explicitly separates live and replay data.
 
 Every sample carries its own ID, collector session, sequence, original UTC Unix timestamp, node, and GPU index. Do not round timestamps to construct identities. Different GPUs at the same timestamp remain separate samples. Repeated sample IDs, source/timestamp observations, or source collector sequences inside a batch are rejected. Cross-batch uniqueness will be enforced by database constraints.
 
@@ -26,7 +26,7 @@ Maximum body size is 1,048,576 uncompressed UTF-8 bytes, with at most 2,000 samp
 
 The payload hash is SHA-256 over the validated, normalized JSON representation with sorted object keys and stable ordering of source/status/sample lists. Creation time is excluded because retries may recreate an otherwise identical envelope; measurement times and all other semantic fields remain included. The hash is an application-specific canonical format, not an RFC 8785 implementation or an authentication mechanism.
 
-The planned server accepts repeated identity/hash pairs as duplicates and rejects changed content under an existing identity. A receipt includes the full batch identity, matching hash, `persisted=true`, accepted/duplicate status, and server receipt time. The publisher must check the match before recording acknowledgement. A validated receipt structure alone does not prove persistence; only a trusted authenticated server can issue that acknowledgement after its database transaction commits.
+The server accepts repeated identity/hash pairs as duplicates and rejects changed content under an existing identity. A receipt includes the full batch identity, matching hash, `persisted=true`, accepted/duplicate status, and server receipt time. The publisher must check the match before recording acknowledgement. A validated receipt structure alone does not prove persistence; only a trusted authenticated server can issue that acknowledgement after its database transaction commits.
 
 ## Legacy replay
 

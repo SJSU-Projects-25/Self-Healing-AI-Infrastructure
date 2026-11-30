@@ -41,6 +41,7 @@ def test_receipt_requires_literal_true(batch_payload, persisted):
     [
         ("schema_version", "telemetry-v2"),
         ("batch_sequence", True),
+        ("batch_sequence", 2**63),
         ("window_start", "100"),
         ("final", "false"),
         ("window_end", 100.0),

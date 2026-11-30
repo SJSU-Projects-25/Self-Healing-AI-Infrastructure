@@ -1,6 +1,6 @@
 # Local development
 
-The initial implementation provides a locked Python environment, the `telemetry-v1` contract, a legacy batch converter, and model regression checks. PostgreSQL, HTTP ingestion, publishing, and live UI integration are subsequent backlog items.
+The implementation provides a locked Python environment, the `telemetry-v1` contract, a legacy batch converter, model regression checks, PostgreSQL migrations, and authenticated HTTP ingestion. Publishing, asynchronous inference, and live UI integration are subsequent backlog items. See [local ingestion](ingestion.md) for the runnable API stack.
 
 ## Environment
 
@@ -9,18 +9,20 @@ Use Python 3.11 and uv. The saved model was verified with NumPy 1.26.4, pandas 2
 From the repository root:
 
 ```bash
-uv sync --locked --extra inference
+uv sync --locked --extra inference --extra api
 make check
 make replay-baseline
 ```
 
 `make check` lints/formats only the new package, tests, scripts, and project configuration, and runs both the new tests and existing model tests. It does not reformat the legacy source tree. The baseline command runs the original replay in temporary storage, checks all 1,440 predictions, converts its 72 output batches, and verifies repeatable import with distinct sample identities.
 
+Database integration tests are reported as skipped unless `LENS_TEST_DATABASE_URL` points to a disposable PostgreSQL database ending in `_test`. Run `make integration` to build the test image and run the complete suite against a temporary PostgreSQL 18 container. Cleanup with `docker compose -p lens-ingestion-test -f compose.test.yaml down`. The test stack uses temporary database storage and never connects to the local application volume.
+
 For the existing dashboard:
 
 ```bash
-uv sync --locked --extra inference --extra dashboard
-uv run --locked --extra inference --extra dashboard streamlit run dashboard_app.py
+uv sync --locked --extra inference --extra api --extra dashboard
+uv run --locked --extra inference --extra api --extra dashboard streamlit run dashboard_app.py
 ```
 
 The existing `requirements.txt` remains a compatibility installation path. It points to the package extras but does not replace the transitive lock; use uv for reproducible development. Application dependency additions must update `pyproject.toml` and `uv.lock` together. The standalone standard-library HPC poller does not require installation of the new application package.
@@ -34,7 +36,7 @@ docker build -f containers/Dockerfile.dev -t lens-dev:local .
 docker run --rm lens-dev:local
 ```
 
-The image includes the contract code, small fixtures, and trusted model artifacts, and runs tests as a non-root user. Raw experiment directories, `tmp/`, local environments, spool state, and secrets are excluded from its build context. Base images are pinned by digest; changing them is an explicit dependency update. This is a development/test image, not the future production API image.
+The image includes the contract/API code, small fixtures, and trusted model artifacts, and runs tests as a non-root user. Without a test database it runs the local checks and explicitly skips PostgreSQL integration tests. Raw experiment directories, `tmp/`, local environments, spool state, and secrets are excluded from its build context. Base images are pinned by digest; changing them is an explicit dependency update. The separate `containers/Dockerfile.api` installs API dependencies without the model or test dependencies.
 
 Run the full recorded baseline with a read-only data mount:
 

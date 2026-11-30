@@ -117,7 +117,7 @@ class BatchIdentity(WireModel):
     run_id: Identifier
     producer_id: Identifier
     producer_session_id: Identifier
-    batch_sequence: Annotated[int, Field(ge=1)]
+    batch_sequence: Annotated[int, Field(ge=1, le=9_223_372_036_854_775_807)]
 
 
 class TelemetryBatch(BatchIdentity):

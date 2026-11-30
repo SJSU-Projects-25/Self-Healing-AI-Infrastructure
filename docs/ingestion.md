@@ -1,6 +1,6 @@
 # Local PostgreSQL ingestion
 
-The API accepts authenticated `telemetry-v1` batches and stores the complete payload, semantic hash, original receipt time, publisher identity, and pending-processing state in PostgreSQL. It also indexes distinct samples in the same transaction for [bounded queries and Streamlit monitoring](monitoring.md). It performs no model inference or notifications. Upgrading an existing stack requires stopping ingestion during the sample backfill; follow the migration instructions in that guide first.
+The API accepts authenticated `telemetry-v1` and `telemetry-v2` batches and stores the complete payload, semantic hash, original receipt time, publisher identity, and pending-processing state in PostgreSQL. It also indexes distinct samples in the same transaction for [bounded queries and Streamlit monitoring](monitoring.md). It performs no model inference or notifications. Upgrading an existing stack requires stopping ingestion during the sample backfill; follow the migration instructions in that guide first.
 
 ## Start the local stack
 

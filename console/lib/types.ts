@@ -37,6 +37,13 @@ export type SourceSummary = {
   low_count: number;
   busy_count: number;
   memory_peak_mib: number | null;
+  gpu_models: string[];
+  gpu_uuids: string[];
+  capacity_count: number;
+  capacity_min_mib: number | null;
+  capacity_max_mib: number | null;
+  memory_pct_count: number;
+  memory_peak_pct: number | null;
   packets_count: number;
   packets_mean: number | null;
   packets_peak: number | null;

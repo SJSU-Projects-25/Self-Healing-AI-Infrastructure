@@ -1938,3 +1938,16 @@ td small,
     font-size: 10px;
   }
 }
+.inventory-panel {
+  margin-bottom: 20px;
+}
+.inventory-table td {
+  max-width: 320px;
+  overflow-wrap: anywhere;
+}
+.inventory-table code {
+  display: block;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}

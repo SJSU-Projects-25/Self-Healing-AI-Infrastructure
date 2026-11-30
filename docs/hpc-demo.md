@@ -62,6 +62,8 @@ bash "$DEMO_ROOT/scripts/start_hpc_demo.sh"
 
 The script requests two P100 GPUs for at most three minutes, with 8 GiB memory and two CPUs per node. It does not pin a node list. It collects an idle period, runs a bounded synthetic training phase, then records the return to idle. GPU scheduling may delay startup. Ctrl-C stops the foreground gateway; use `scancel JOB_ID` separately to release an unwanted allocation. Check `squeue -u "$USER"` and `sacct -j JOB_ID --format=JobID,State,ExitCode,Elapsed`.
 
+After uploading the updated sources and migrating/restarting the local API, the current wrapper selects `telemetry-v2` for new jobs. It carries capacity and newly recorded model/UUID through to the [React console](console.md) at <http://127.0.0.1:3000>. `LENS_DEMO_SCHEMA=telemetry-v1` selects the older format when required. Direct batcher/gateway CLI defaults remain v1. Do not change schema while resuming a job's existing SQLite state. Previously uploaded HPC directories retain their old code until explicitly updated.
+
 Open <http://127.0.0.1:8501>, refresh the run list, select `hpc-demo-JOB_ID`, and enable **Auto refresh**. GPU/memory/network charts should update. The existing workload reports running-average step timing rather than timestamped completed steps, so the new batcher leaves step observations unavailable. It never turns that running average into an instantaneous causal step metric. Original IB counter units are preserved; activity on a port is not proof of contention or exclusive job attribution.
 
 After collection ends, **stale** is expected. To inspect the completed recording later, choose **Window position → Choose end time**, whose initial value uses the run's last measurement, or select a wider time window. This slice has no completed-job lifecycle state in the API.
@@ -69,6 +71,20 @@ After collection ends, **stale** is expected. To inspect the completed recording
 ## Batching and delivery behavior
 
 `python -m lens.collection` / `lens-batch` incrementally reads complete newline-terminated CSV records, persists offsets and source/session identities with samples, and creates validated `telemetry-v1` batches without loading a model. A durable SQLite outbox precedes atomic publication of closed `batch_*.json` files. Missing sources are explicit; late observations produce another uniquely sequenced batch for their original window. Restart resumes the same identities. Truncation or changed prefix/cursor data stops collection rather than silently reusing progress. Input files must remain append-only poller-format CSVs; quoted multiline records and arbitrary edits to earlier contents are unsupported. The source-file import session is assigned by this adapter, not a claim that the original poller recorded its process identity.
+
+Add `--schema-version telemetry-v2` to preserve device context. To inspect capacity already present in a completed source CSV without allocating GPUs again, use a separate replay run/state/output:
+
+```bash
+uv run --locked lens-batch --run-dir /path/to/completed/csvs \
+  --output-dir spool/capacity-replay/batches --state spool/capacity-replay/producer.db \
+  --cluster-id sjsu --run-id capacity-replay-JOB_ID --job-id JOB_ID \
+  --source NODE_A:0 --source NODE_B:0 --mode replay --schema-version telemetry-v2 --once
+uv run --locked lens-publish --input spool/capacity-replay/batches \
+  --endpoint http://127.0.0.1:8000/api/v1/batches --token-file secrets/publisher_token \
+  --state spool/capacity-replay/publisher.db --once
+```
+
+Run these on the laptop with a private publisher credential scoped to the supplied cluster. Use the actual job/source values and a distinct run ID. Do not reuse the original live capture's identity for enriched historical observations.
 
 `--once` reads a completed source and flushes its remaining rows, including the final partial time window. Do not use it while the source is still writing. Source completion markers are written only after the node wrapper closes its collector. Empty windows produce no batch; if every row was already published, an additional empty lifecycle/final event is not synthesized. The native batcher uses a conservative 256 MiB state/spool budget; the finite gateway demo's small allocation bounds its input volume.
 

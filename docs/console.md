@@ -34,6 +34,7 @@ The `console` profile builds a pinned Node image, creates a standalone productio
 - Open an observation to inspect the actual evidence and suggested checks. Available time-based findings can zoom directly to their evidence interval. Escape closes the drawer; keyboard focus remains inside it while open.
 - Inspect packet and wait rates alongside activity. One GPU channel per node represents the port, avoiding cross-GPU summation. Shared-port traffic is not exclusively attributable to this job.
 - Open Instrumentation to see per-metric eligible-observation coverage and the missing context needed for capacity, training and fabric diagnosis. Missing completed-step timing is a measurement gap, not a zero-duration step.
+- Its observed GPU inventory shows recorded model/UUID, capacity range and peak matched memory use. Multiple identities or capacity changes stay visible. Historical uploads without context show unknown values, independently of GPU activity coverage.
 - Export evidence to download the selected run metadata, query snapshot, window, source summaries and observations as JSON. No reader/publisher credential is included.
 
 ## API and calculation semantics
@@ -44,7 +45,7 @@ GPU mean and low/busy fractions are weighted by valid observations, not elapsed 
 
 Packet and wait rates are native counter deltas divided by each observation's actual positive polling interval; summaries average those observed rates. Wait remains ticks/second, not time percentage. Invalid or quality-flagged values are excluded independently. Step analysis additionally requires a causal observation timestamp and excludes legacy unknown-alignment values. A repeated completed-step reading is still an observation, not an additional distinct step.
 
-The current method is `observation-v1`, an explicit set of inspection rules. It does not estimate MFU, billing savings, whole-cluster utilization, lost GPU hours, network root causes or production incident state. Memory used is displayed in GiB; total capacity is not ingested by this contract. No extra model inference runs inside requests.
+The current method is `observation-v1`, an explicit set of inspection rules. It does not estimate MFU, billing savings, whole-cluster utilization, lost GPU hours, network root causes or production incident state. Memory used and v2 capacity are displayed in GiB. Peak memory percentage uses matched reliable used/capacity observations, with its own coverage count; it is not compute efficiency or evidence that a job can safely use a smaller GPU. No extra model inference runs inside requests.
 
 ## Verification
 
@@ -62,3 +63,7 @@ The browser suite uses controlled test fixtures and checks recorded-window defau
 The Python investigation tests use disposable PostgreSQL to check scoped authorization, full-window calculations, quality exclusion, rate normalization, eligible peer comparisons and missing-data behavior. Existing frozen-model manifest failure from the merged upstream artifact remains visible; this console does not change or promote that artifact.
 
 Verification on November 30, 2026: the production console image built successfully; TypeScript, Prettier and Python Ruff checks passed; all six browser acceptance tests passed against the production container. The complete Python suite against disposable PostgreSQL reported 117 passed and one failure: `test_model_bundle_matches_the_recorded_baseline`, because upstream changed the model artifact without updating its frozen manifest. The four new investigation tests passed. An isolated browser also inspected the real two-node, 556-sample HPC capture on desktop and phone; opening and applying its time window preserves fractional timestamps. Screenshots are local ignored artifacts under `spool/console-review/`.
+
+After adding v2 device context, the complete PostgreSQL suite reports **132 passed and the same one upstream model-manifest failure**; all **eight browser tests** pass. API/console production images, TypeScript, Ruff and Prettier pass. Tests cover immutable metadata conflicts, unchanged v1 hashing, invalid/flagged capacity exclusion, per-sample ratios, device changes, historical unknowns, and restoring indexed context from raw batches after downgrade/upgrade.
+
+The local run `hpc-demo-176952-capacity-replay` reprocesses the saved real CSVs in replay mode: 556 samples, 278 per GPU, each with 12 GiB reported capacity and 16.6% peak matched memory use. Model/UUID remain unknown because those columns were absent in the original recording. The original `hpc-demo-176952` remains unchanged at 556 samples. Desktop/phone inventory screenshots are in the ignored review directory. No new HPC allocation was needed; the newly updated poller has parser coverage, but device identity still needs a fresh hardware run after uploading the new sources.

@@ -36,6 +36,8 @@ The server defaults to `LENS_API_URL=http://127.0.0.1:8000` and `LENS_READER_TOK
 
 ## Upgrade an existing local stack
 
+The current head is `0003_gpu_context`. It adds a nullable device-context projection for v2 uploads and preserves v1 data. Follow the same backup/build/migrate/restart sequence below, then enable v2 producers. The [contract guide](contracts.md) describes compatibility and rollback. The following v2 context is shown in the React console; the existing Streamlit view continues using its v1-compatible measurement projection.
+
 Migration `0002_telemetry_queries` creates the indexed sample projection and backfills all existing batch payloads. It also caches per-run/source counts and measurement timestamps. Stop ingestion for the migration: an older API version cannot maintain the new projection. Keep the existing secrets and volume.
 
 ```bash

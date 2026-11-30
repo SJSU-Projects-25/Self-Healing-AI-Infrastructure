@@ -34,6 +34,13 @@ const source = (node_id: string): SourceSummary => ({
   low_count: 10,
   busy_count: 10,
   memory_peak_mib: 2048,
+  gpu_models: [],
+  gpu_uuids: [],
+  capacity_count: 0,
+  capacity_min_mib: null,
+  capacity_max_mib: null,
+  memory_pct_count: 0,
+  memory_peak_pct: null,
   packets_count: 19,
   packets_mean: 100,
   packets_peak: 200,
@@ -270,4 +277,68 @@ test("manual inspection preserves the fractional end of a saved capture", async 
   await expect(
     page.getByText("40 valid observations", { exact: false }),
   ).toBeVisible();
+});
+
+test("inventory displays matched capacity and device changes without inferring efficiency", async ({
+  page,
+}) => {
+  await page.route("**/api/runs/test-capture/investigation?*", (route) => {
+    const data = evidence("g8");
+    Object.assign(data.sources[0], {
+      gpu_models: ["Fixture GPU"],
+      gpu_uuids: ["GPU-first-device", "GPU-second-device"],
+      capacity_count: 20,
+      capacity_min_mib: 4096,
+      capacity_max_mib: 8192,
+      memory_pct_count: 18,
+      memory_peak_pct: 75,
+    });
+    return route.fulfill({ json: data });
+  });
+  await page.goto("/");
+  await page
+    .getByRole("heading", { name: "Are the GPUs working together?" })
+    .waitFor();
+  await page
+    .getByRole("button", { name: "Instrumentation", exact: true })
+    .click();
+  const inventory = page.locator(".inventory-panel");
+  await expect(inventory).toContainText("Fixture GPU");
+  await expect(inventory).toContainText("GPU-second-device");
+  await expect(inventory).toContainText("4.00–8.00 GiB observed capacity");
+  await expect(inventory).toContainText("75.0%");
+  await expect(inventory).toContainText(
+    "18 matched used/capacity observations",
+  );
+  await expect(inventory).toContainText("Multiple device identities");
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBeTruthy();
+});
+
+test("older captures expose unknown device context instead of a memory percentage", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .getByRole("heading", { name: "Are the GPUs working together?" })
+    .waitFor();
+  await page
+    .getByRole("button", { name: "Instrumentation", exact: true })
+    .click();
+  const inventory = page.locator(".inventory-panel");
+  await expect(
+    inventory.getByText("Model not recorded", { exact: true }),
+  ).toHaveCount(2);
+  await expect(
+    inventory.getByText("Capacity not recorded", { exact: true }),
+  ).toHaveCount(2);
+  await expect(
+    inventory.getByText("0 matched used/capacity observations", {
+      exact: true,
+    }),
+  ).toHaveCount(2);
 });

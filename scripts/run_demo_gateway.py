@@ -19,6 +19,9 @@ def main():
     parser.add_argument("--nodes", type=int, default=2)
     parser.add_argument("--endpoint", required=True)
     parser.add_argument("--max-seconds", type=int, default=240)
+    parser.add_argument(
+        "--schema-version", choices=("telemetry-v1", "telemetry-v2"), default="telemetry-v1"
+    )
     args = parser.parse_args()
     if not args.job_id.isdecimal() or not 1 <= args.nodes <= 3 or not 30 <= args.max_seconds <= 600:
         parser.error("Use a numeric job ID, 1–3 nodes, and a 30–600 second lifetime")
@@ -50,6 +53,7 @@ def main():
             run_id="hpc-demo-" + args.job_id,
             job_id=args.job_id,
             sources=sources,
+            schema_version=args.schema_version,
         )
         publisher = Publisher(args.endpoint, args.root / "publisher_token", state / "publisher.db")
         try:

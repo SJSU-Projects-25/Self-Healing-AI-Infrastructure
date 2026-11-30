@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import type { Finding, Investigation, Run, RunPage } from "../lib/types";
 import { ActivityMap, sourceColor, sourceName, Timeline } from "./charts";
+import { Inventory, memoryCapacity } from "./inventory";
 
 type View = "overview" | "jobs" | "coverage";
 type Window = [number, number];
@@ -323,6 +324,17 @@ export default function Console() {
           detail:
             "Kernel activity reported by the GPU. Does not measure SM occupancy or model efficiency.",
           action: "Available from the existing poller.",
+        },
+        {
+          name: "GPU memory capacity",
+          count: current.sources.reduce(
+            (total, source) => total + source.capacity_count,
+            0,
+          ),
+          detail:
+            "Capacity reported beside the sample. Memory percentages require reliable used and total values from the same observation.",
+          action:
+            "Enable telemetry-v2 on new captures. Older uploads retain unknown device context.",
         },
         {
           name: "Node-port packet rate",
@@ -993,6 +1005,11 @@ export default function Console() {
                                               GPU {s.gpu_index} ·{" "}
                                               {count(s.samples)} samples
                                             </small>
+                                            <small>
+                                              {s.gpu_models.length
+                                                ? s.gpu_models.join(" / ")
+                                                : "Model not recorded"}
+                                            </small>
                                           </td>
                                           <td>
                                             <span className="metric-bar">
@@ -1028,9 +1045,13 @@ export default function Console() {
                                             {s.memory_peak_mib === null
                                               ? "—"
                                               : `${(s.memory_peak_mib / 1024).toFixed(2)} GiB`}
-                                            <small>
-                                              Total capacity unavailable
-                                            </small>
+                                            <small>{memoryCapacity(s)}</small>
+                                            {s.memory_peak_pct != null && (
+                                              <small>
+                                                {s.memory_peak_pct.toFixed(1)}%
+                                                peak of matched memory ratios
+                                              </small>
+                                            )}
                                           </td>
                                           <td>
                                             {numeric(s.packets_mean)}
@@ -1123,6 +1144,7 @@ export default function Console() {
                         </>
                       ) : (
                         <>
+                          <Inventory sources={current.sources} />
                           <section className="panel">
                             <div className="panel-heading">
                               <div>
@@ -1175,7 +1197,7 @@ export default function Console() {
                                 title: "Capacity & efficiency",
                                 icon: Cpu,
                                 items: [
-                                  "GPU memory capacity and allocation requests",
+                                  "Scheduler allocation requests and resource ownership",
                                   "SM activity, tensor activity, power and thermal limits",
                                   "Scheduler ownership and a declared pricing model",
                                 ],
@@ -1212,7 +1234,7 @@ export default function Console() {
                                 <item.icon size={19} />
                                 <h2>{item.title}</h2>
                                 <span className="pill">
-                                  Not available in this contract
+                                  Additional instrumentation needed
                                 </span>
                                 <ul>
                                   {item.items.map((text) => (

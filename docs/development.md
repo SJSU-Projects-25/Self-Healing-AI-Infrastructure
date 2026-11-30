@@ -1,6 +1,6 @@
 # Local development
 
-The implementation provides a locked Python environment, the `telemetry-v1` contract, a legacy batch converter, model regression checks, PostgreSQL migrations, authenticated ingestion/query APIs, and a Streamlit monitoring workspace. Model-independent batching and publishing support a [finite HPC-to-laptop demo](hpc-demo.md); asynchronous inference remains subsequent work. See [local ingestion](ingestion.md) and [monitoring setup](monitoring.md) for the runnable stack. The merged upstream model currently differs from its frozen manifest; the demo guide records that known regression failure.
+The implementation provides a locked Python environment, the `telemetry-v1`/`telemetry-v2` contracts, a legacy batch converter, model regression checks, PostgreSQL migrations, authenticated ingestion/query APIs, and a Streamlit monitoring workspace. Model-independent batching and publishing support a [finite HPC-to-laptop demo](hpc-demo.md); asynchronous inference remains subsequent work. See [local ingestion](ingestion.md) and [monitoring setup](monitoring.md) for the runnable stack. The merged upstream model currently differs from its frozen manifest; the demo guide records that known regression failure.
 
 ## Environment
 

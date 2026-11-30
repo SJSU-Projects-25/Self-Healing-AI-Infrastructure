@@ -9,6 +9,8 @@ Implementation includes the locked development environment, telemetry contract, 
 For the temporary GPU-cluster-to-laptop path without AWS, see the [HPC HTTPS demo](docs/hpc-demo.md).
 
 The [React investigation console](docs/console.md) adds aligned node comparisons, interval inspection, normalized network rates, evidence and instrumentation coverage over the same API. See the [product direction](docs/product-direction.md) for the platform-engineer/operator workflows, Aria Networks research, and remaining instrumentation and commercial release requirements.
+
+`telemetry-v2` preserves observed GPU UUID/model and memory capacity alongside samples, with v1 uploads still supported. The console displays device context and matched memory percentages when recorded; historical unknowns remain explicit.
  
 > **Team:** Ashish Bhusal · Madhunica Balasubramanian · Nishan Paudel · Saim Sheikh
 > 

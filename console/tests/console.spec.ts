@@ -1,0 +1,273 @@
+import { expect, test } from "@playwright/test";
+import type { Investigation, Run, SourceSummary } from "../lib/types";
+
+const run: Run = {
+  cluster_id: "test-cluster",
+  run_id: "test-capture",
+  job_id: "test-job",
+  mode: "live",
+  created_at: 200,
+  last_received_at: 200,
+  first_measurement_at: 100,
+  last_measurement_at: 149.9,
+  sample_count: 40,
+  batch_count: 4,
+  data_status: "stale",
+  sources: ["g8", "g9"].map((node_id) => ({
+    node_id,
+    gpu_index: 0,
+    sample_count: 20,
+    last_measurement_at: 149.9,
+    data_status: "stale",
+  })),
+};
+const source = (node_id: string): SourceSummary => ({
+  node_id,
+  gpu_index: 0,
+  samples: 20,
+  first_at: 100,
+  last_at: 149.9,
+  gpu_count: 20,
+  gpu_mean: 40,
+  gpu_p95: 95,
+  gpu_max: 100,
+  low_count: 10,
+  busy_count: 10,
+  memory_peak_mib: 2048,
+  packets_count: 19,
+  packets_mean: 100,
+  packets_peak: 200,
+  wait_count: 19,
+  wait_mean: 10,
+  wait_peak: 40,
+  step_count: 0,
+  step_p95: null,
+  discards: 0,
+  timeouts: 0,
+});
+function evidence(node: string | null, start = 100, end = 150): Investigation {
+  const nodes = node ? [node] : ["g8", "g9"];
+  return {
+    run_id: run.run_id,
+    start,
+    end,
+    snapshot: 40,
+    bucket_seconds: 10,
+    samples: nodes.length * 20,
+    gpu_mean: 40,
+    low_pct: 50,
+    busy_pct: 50,
+    gpu_count: nodes.length * 20,
+    step_count: 0,
+    network_count: nodes.length * 19,
+    missing_sources: [],
+    peer_spread: {
+      max_pp: node ? null : 40,
+      paired_buckets: node ? 0 : 5,
+      divergent_buckets: node ? 0 : 1,
+      timestamp: 120,
+      threshold_pp: 25,
+    },
+    sources: nodes.map(source),
+    points: Array.from({ length: 5 }, (_, i) =>
+      nodes.map((node_id) => ({
+        timestamp: 100 + i * 10,
+        node_id,
+        gpu_index: 0,
+        samples: 4,
+        gpu_count: 4,
+        gpu: i < 2 ? 0 : 95,
+        gpu_min: i < 2 ? 0 : 90,
+        gpu_max: i < 2 ? 0 : 100,
+        memory: 2000,
+        packets: 100,
+        wait: 20,
+        step: null,
+      })),
+    ).flat(),
+    findings: [
+      {
+        id: "test-finding",
+        kind: "observation",
+        title: "Test observed activity",
+        detail: "A controlled browser-test observation.",
+        evidence: ["40 measured samples were evaluated."],
+        next_steps: ["Inspect the same window across peers."],
+        start: 110,
+        end: 130,
+      },
+      {
+        id: "step-gap",
+        kind: "measurement_gap",
+        title: "Training slowdown cannot yet be measured",
+        detail: "Completed-step measurements are unavailable.",
+        evidence: ["No eligible steps."],
+        next_steps: ["Instrument completed steps."],
+        start: null,
+        end: null,
+      },
+    ],
+    method_version: "observation-v1",
+  };
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.route("**/api/runs", (route) =>
+    route.fulfill({
+      json: { server_time: 200, items: [run], next_cursor: null },
+    }),
+  );
+  await page.route("**/api/runs/test-capture/investigation?*", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    return route.fulfill({
+      json: evidence(
+        params.get("node_id"),
+        Number(params.get("start")),
+        Number(params.get("end")),
+      ),
+    });
+  });
+});
+
+test("saved captures open on measured time and evidence is inspectable by keyboard", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("/");
+  await expect(
+    page.getByRole("heading", { name: "Are the GPUs working together?" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("40 valid observations", { exact: false }),
+  ).toBeVisible();
+  await expect(page.locator(".window-stamp")).toContainText("00:01:40");
+  await page.getByRole("button", { name: /Test observed activity/ }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Suggested checks" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("node selection refetches the same interval and exposes missing impact data", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .getByRole("heading", { name: "Are the GPUs working together?" })
+    .waitFor();
+  const sourceLegend = () =>
+    page
+      .locator(".chart-legend span")
+      .filter({ hasText: "g9 · GPU 0" })
+      .first()
+      .locator("i");
+  const originalColor = await sourceLegend().evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  );
+  await page.getByLabel("Node filter").selectOption("g9");
+  await expect
+    .poll(() =>
+      sourceLegend().evaluate(
+        (element) => getComputedStyle(element).backgroundColor,
+      ),
+    )
+    .toBe(originalColor);
+  await expect(
+    page.getByRole("button", { name: "Inspect g8", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Inspect g9", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("20 valid observations", { exact: false }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Instrumentation", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Completed-step timing", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Fabric diagnosis", exact: true }),
+  ).toBeVisible();
+});
+
+test("capture list search and report export work without browser credentials", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .getByRole("heading", { name: "Are the GPUs working together?" })
+    .waitFor();
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export evidence" }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toBe("lens-test-capture-evidence.json");
+  await page.getByRole("button", { name: /Job captures/ }).click();
+  await page.getByLabel("Search job captures").fill("no-matching-job");
+  await expect(
+    page.getByRole("button", { name: "test-capture", exact: true }),
+  ).toHaveCount(0);
+  await page.getByLabel("Search job captures").fill("test-job");
+  await expect(
+    page.getByRole("button", { name: "test-capture", exact: true }),
+  ).toBeVisible();
+});
+
+test("API failure and empty workspace are actionable", async ({ page }) => {
+  await page.route("**/api/runs", (route) =>
+    route.fulfill({ status: 503, json: { error: "API offline" } }),
+  );
+  await page.goto("/");
+  await expect(
+    page
+      .getByRole("alert")
+      .filter({ hasText: "Telemetry could not be loaded" }),
+  ).toContainText("API offline");
+  await page.route("**/api/runs", (route) =>
+    route.fulfill({ json: { server_time: 200, items: [], next_cursor: null } }),
+  );
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "No captures received" }),
+  ).toBeVisible();
+});
+
+test("phone layout stays within the viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await page
+    .getByRole("heading", { name: "Are the GPUs working together?" })
+    .waitFor();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBeTruthy();
+  await expect(page.getByLabel("Node filter")).toBeVisible();
+});
+
+test("manual inspection preserves the fractional end of a saved capture", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .getByRole("heading", { name: "Are the GPUs working together?" })
+    .waitFor();
+  await page.getByRole("button", { name: /Capture window/ }).click();
+  await expect(page.getByLabel("Window end UTC")).toHaveValue(/\.901$/);
+  const nextRequest = page.waitForRequest(
+    (request) =>
+      request.url().includes("/investigation?") &&
+      new URL(request.url()).searchParams.get("end") === "149.901",
+  );
+  await page.getByRole("button", { name: "Apply window", exact: true }).click();
+  await nextRequest;
+  await expect(
+    page.getByText("40 valid observations", { exact: false }),
+  ).toBeVisible();
+});

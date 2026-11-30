@@ -3,9 +3,11 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
 from lens.api.app import authenticate_reader, get_store
+from lens.contracts.investigation import Investigation
 from lens.contracts.queries import RunDetail, RunPage, SeriesResponse, TelemetryPage
 from lens.storage import queries
 from lens.storage.ingestion import BatchStore, Publisher
+from lens.storage.investigation import investigate
 
 Store = Annotated[BatchStore, Depends(get_store)]
 Reader = Annotated[Publisher, Depends(authenticate_reader)]
@@ -85,6 +87,29 @@ def create_query_router() -> APIRouter:
             start=start,
             end=end,
             max_points=max_points,
+            node_id=node_id,
+            gpu_index=gpu_index,
+        )
+
+    @router.get("/runs/{run_id}/investigation", response_model=Investigation)
+    def investigation(
+        run_id: RunID,
+        reader: Reader,
+        store: Store,
+        start: Bound,
+        end: Bound,
+        bins: Annotated[int, Query(ge=10, le=240)] = 120,
+        node_id: Node = None,
+        gpu_index: GPU = None,
+    ):
+        return _call(
+            investigate,
+            store.engine,
+            reader.cluster_id,
+            run_id,
+            start=start,
+            end=end,
+            bins=bins,
             node_id=node_id,
             gpu_index=gpu_index,
         )

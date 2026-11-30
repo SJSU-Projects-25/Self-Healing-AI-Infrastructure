@@ -29,16 +29,23 @@ def authenticate(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
     store: Annotated[BatchStore, Depends(get_store)],
 ) -> Publisher:
+    return _authenticate(credentials, store, "publish")
+
+
+def authenticate_reader(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+    store: Annotated[BatchStore, Depends(get_store)],
+) -> Publisher:
+    return _authenticate(credentials, store, "read")
+
+
+def _authenticate(credentials, store, permission):
     token = credentials.credentials if credentials else ""
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token):
-        raise HTTPException(
-            401, "Invalid publisher credentials", headers={"WWW-Authenticate": "Bearer"}
-        )
-    publisher = store.authenticate(token)
+        raise HTTPException(401, "Invalid API credentials", headers={"WWW-Authenticate": "Bearer"})
+    publisher = store.authenticate(token, permission)
     if publisher is None:
-        raise HTTPException(
-            401, "Invalid publisher credentials", headers={"WWW-Authenticate": "Bearer"}
-        )
+        raise HTTPException(401, "Invalid API credentials", headers={"WWW-Authenticate": "Bearer"})
     return publisher
 
 
@@ -52,7 +59,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             engine.dispose()
 
-    app = FastAPI(title="LENS ingestion API", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="LENS telemetry API", version="0.1.0", lifespan=lifespan)
     app.state.store = BatchStore(engine)
 
     @app.exception_handler(SQLAlchemyError)
@@ -114,4 +121,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     app.include_router(router)
+    from lens.api.queries import create_query_router
+
+    app.include_router(create_query_router())
     return app

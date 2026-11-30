@@ -13,7 +13,7 @@ from lens.api.app import create_app
 from lens.settings import Settings
 from lens.storage.database import make_engine
 from lens.storage.ingestion import BatchStore
-from lens.storage.models import BatchRecord, PublisherCredential, Run
+from lens.storage.models import BatchRecord, PublisherCredential, Run, SampleRecord
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -50,7 +50,7 @@ def migrated_engine(database_url):
 def database(migrated_engine):
     def clear():
         with migrated_engine.begin() as connection:
-            for model in (BatchRecord, Run, PublisherCredential):
+            for model in (SampleRecord, BatchRecord, Run, PublisherCredential):
                 connection.execute(delete(model))
 
     clear()

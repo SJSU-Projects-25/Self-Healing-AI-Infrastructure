@@ -58,11 +58,12 @@ def main(argv: list[str] | None = None) -> int:
     subcommands = parser.add_subparsers(dest="command", required=True)
     init = subcommands.add_parser("init-local-secrets")
     init.add_argument("--directory", type=Path, default=Path("secrets"))
-    create = subcommands.add_parser("create-publisher")
-    create.add_argument("--name", required=True)
-    create.add_argument("--cluster-id", required=True)
-    create.add_argument("--token-file", required=True, type=Path)
-    revoke = subcommands.add_parser("revoke-publisher")
+    for name in ("create-publisher", "create-reader"):
+        create = subcommands.add_parser(name)
+        create.add_argument("--name", required=True)
+        create.add_argument("--cluster-id", required=True)
+        create.add_argument("--token-file", required=True, type=Path)
+    revoke = subcommands.add_parser("revoke-publisher", aliases=["revoke-credential"])
     revoke.add_argument("--credential-id", required=True, type=UUID)
     args = parser.parse_args(argv)
     engine = None
@@ -72,14 +73,19 @@ def main(argv: list[str] | None = None) -> int:
         else:
             engine = make_engine(Settings.from_env())
             store = BatchStore(engine)
-            if args.command == "create-publisher":
+            if args.command in ("create-publisher", "create-reader"):
                 TypeAdapter(Identifier).validate_python(args.cluster_id)
                 if not args.name.strip() or len(args.name) > 128:
                     raise ValueError("Publisher name must contain 1 to 128 characters")
                 token = secrets.token_urlsafe(32)
                 write_secret(args.token_file, token)
                 try:
-                    credential_id = store.create_publisher(args.name, args.cluster_id, token)
+                    credential_id = store.create_publisher(
+                        args.name,
+                        args.cluster_id,
+                        token,
+                        permission="read" if args.command == "create-reader" else "publish",
+                    )
                 except Exception:
                     args.token_file.unlink()
                     raise

@@ -11,17 +11,16 @@ from sqlalchemy.dialects.postgresql import insert
 
 from lens.contracts import BatchReceipt, TelemetryBatch
 from lens.storage.database import SCHEMA_REVISION
+from lens.storage.errors import IngestionConflict
 from lens.storage.models import BatchRecord, PublisherCredential, Run
-
-
-class IngestionConflict(ValueError):
-    pass
+from lens.storage.projection import project_samples
 
 
 @dataclass(frozen=True)
 class Publisher:
     id: UUID
     cluster_id: str
+    permission: str = "publish"
 
 
 def token_hash(token: str) -> str:
@@ -39,13 +38,15 @@ class BatchStore:
             )
         return versions == [SCHEMA_REVISION]
 
-    def authenticate(self, token: str) -> Publisher | None:
+    def authenticate(self, token: str, permission: str = "publish") -> Publisher | None:
         table = PublisherCredential.__table__
         with self.engine.connect() as connection:
             row = (
                 connection.execute(
-                    select(table.c.id, table.c.cluster_id).where(
-                        table.c.token_hash == token_hash(token), table.c.revoked_at.is_(None)
+                    select(table.c.id, table.c.cluster_id, table.c.permission).where(
+                        table.c.token_hash == token_hash(token),
+                        table.c.revoked_at.is_(None),
+                        table.c.permission == permission,
                     )
                 )
                 .mappings()
@@ -53,11 +54,20 @@ class BatchStore:
             )
         return Publisher(**row) if row else None
 
-    def create_publisher(self, name: str, cluster_id: str, token: str) -> UUID:
+    def create_publisher(
+        self, name: str, cluster_id: str, token: str, permission: str = "publish"
+    ) -> UUID:
+        if permission not in ("read", "publish"):
+            raise ValueError("Credential permission must be read or publish")
         with self.engine.begin() as connection:
             return connection.execute(
                 insert(PublisherCredential)
-                .values(name=name, cluster_id=cluster_id, token_hash=token_hash(token))
+                .values(
+                    name=name,
+                    cluster_id=cluster_id,
+                    token_hash=token_hash(token),
+                    permission=permission,
+                )
                 .returning(PublisherCredential.id)
             ).scalar_one()
 
@@ -73,7 +83,7 @@ class BatchStore:
             )
 
     def accept(self, batch: TelemetryBatch, publisher: Publisher) -> BatchReceipt:
-        if batch.cluster_id != publisher.cluster_id:
+        if batch.cluster_id != publisher.cluster_id or publisher.permission != "publish":
             raise PermissionError("Publisher is not authorized for this cluster")
         runs, batches = Run.__table__, BatchRecord.__table__
         digest = batch.payload_hash
@@ -118,7 +128,7 @@ class BatchStore:
                         processing_status="pending",
                     )
                     .on_conflict_do_nothing(constraint="uq_batches_identity")
-                    .returning(batches.c.payload_hash, batches.c.received_at)
+                    .returning(batches.c.id, batches.c.payload_hash, batches.c.received_at)
                 )
                 .mappings()
                 .one_or_none()
@@ -137,14 +147,18 @@ class BatchStore:
                 if record["payload_hash"] != digest:
                     raise IngestionConflict("Batch identity already exists with different content")
             else:
+                projected = project_samples(connection, batch, run, record["id"])
                 sources = {
                     (source["node_id"], source["gpu_index"]) for source in run["expected_sources"]
                 }
                 sources.update(source.key for source in batch.expected_sources)
+                if len(sources) > 256:
+                    raise IngestionConflict("A run may contain at most 256 sources")
                 connection.execute(
                     update(runs)
                     .where(runs.c.id == run["id"])
                     .values(
+                        **projected,
                         expected_sources=[
                             {"node_id": node, "gpu_index": gpu} for node, gpu in sorted(sources)
                         ],

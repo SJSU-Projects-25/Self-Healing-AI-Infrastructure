@@ -11,6 +11,7 @@
           "type": "string"
         },
         "gpu_index": {
+          "maximum": 2147483647,
           "minimum": -1,
           "title": "Gpu Index",
           "type": "integer"
@@ -34,6 +35,7 @@
           "type": "string"
         },
         "gpu_index": {
+          "maximum": 2147483647,
           "minimum": -1,
           "title": "Gpu Index",
           "type": "integer"
@@ -67,6 +69,7 @@
           "type": "string"
         },
         "gpu_index": {
+          "maximum": 2147483647,
           "minimum": -1,
           "title": "Gpu Index",
           "type": "integer"
@@ -88,6 +91,7 @@
         "sample_sequence": {
           "anyOf": [
             {
+              "maximum": 9223372036854775807,
               "minimum": 0,
               "type": "integer"
             },

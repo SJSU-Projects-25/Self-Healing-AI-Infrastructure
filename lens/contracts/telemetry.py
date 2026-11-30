@@ -14,8 +14,8 @@ MAX_SAMPLES = 2_000
 Identifier = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[\w.:-]+$")]
 Timestamp = Annotated[float, Field(ge=0)]
 NonNegative = Annotated[float, Field(ge=0)]
-Sequence = Annotated[int, Field(ge=0)]
-GpuIndex = Annotated[int, Field(ge=-1)]
+Sequence = Annotated[int, Field(ge=0, le=9_223_372_036_854_775_807)]
+GpuIndex = Annotated[int, Field(ge=-1, le=2_147_483_647)]
 MetricName = Literal[
     "gpu_util_pct",
     "gpu_mem_used_mb",

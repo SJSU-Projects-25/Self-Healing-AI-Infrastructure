@@ -7,8 +7,11 @@ from sqlalchemy import (
     BigInteger,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
+    Identity,
     Index,
+    Integer,
     MetaData,
     String,
     UniqueConstraint,
@@ -33,11 +36,13 @@ class Base(DeclarativeBase):
 
 class PublisherCredential(Base):
     __tablename__ = "publisher_credentials"
+    __table_args__ = (CheckConstraint("permission IN ('publish', 'read')", name="permission"),)
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     name: Mapped[str] = mapped_column(String(128))
     cluster_id: Mapped[str] = mapped_column(String(128))
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    permission: Mapped[str] = mapped_column(String(8), server_default="publish")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -47,6 +52,7 @@ class Run(Base):
     __table_args__ = (
         UniqueConstraint("cluster_id", "run_id", name="uq_runs_cluster_run"),
         CheckConstraint("mode IN ('live', 'replay')", name="mode"),
+        Index("ix_runs_cluster_created", "cluster_id", "created_at", "id"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
@@ -55,6 +61,12 @@ class Run(Base):
     job_id: Mapped[str] = mapped_column(String(128))
     mode: Mapped[str] = mapped_column(String(8))
     expected_sources: Mapped[list[dict]] = mapped_column(JSONB)
+    source_progress: Mapped[list[dict]] = mapped_column(JSONB, server_default="[]")
+    sample_count: Mapped[int] = mapped_column(BigInteger, server_default="0")
+    batch_count: Mapped[int] = mapped_column(BigInteger, server_default="0")
+    last_ingest_order: Mapped[int] = mapped_column(BigInteger, server_default="0")
+    first_measurement_at: Mapped[float | None] = mapped_column(Float)
+    last_measurement_at: Mapped[float | None] = mapped_column(Float)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     last_received_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
@@ -94,3 +106,60 @@ class BatchRecord(Base):
     received_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class SampleRecord(Base):
+    __tablename__ = "telemetry_samples"
+    __table_args__ = (
+        UniqueConstraint(
+            "run_pk",
+            "collector_session_id",
+            "node_id",
+            "gpu_index",
+            "measured_at",
+            name="uq_samples_observation",
+        ),
+        UniqueConstraint(
+            "run_pk",
+            "collector_session_id",
+            "node_id",
+            "gpu_index",
+            "sample_sequence",
+            name="uq_samples_sequence",
+        ),
+        Index("ix_samples_run_time", "run_pk", "measured_at", "sample_id"),
+        Index(
+            "ix_samples_run_source_time",
+            "run_pk",
+            "node_id",
+            "gpu_index",
+            "measured_at",
+            "sample_id",
+        ),
+    )
+
+    run_pk: Mapped[UUID] = mapped_column(
+        ForeignKey("runs.id", ondelete="RESTRICT"), primary_key=True
+    )
+    sample_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    first_batch_id: Mapped[UUID] = mapped_column(ForeignKey("batches.id", ondelete="RESTRICT"))
+    ingest_order: Mapped[int] = mapped_column(BigInteger, Identity())
+    collector_session_id: Mapped[str] = mapped_column(String(128))
+    sample_sequence: Mapped[int | None] = mapped_column(BigInteger)
+    measured_at: Mapped[float] = mapped_column(Float)
+    node_id: Mapped[str] = mapped_column(String(128))
+    gpu_index: Mapped[int] = mapped_column(Integer)
+    polling_interval_actual: Mapped[float | None] = mapped_column(Float)
+    gpu_util_pct: Mapped[float | None] = mapped_column(Float)
+    gpu_mem_used_mb: Mapped[float | None] = mapped_column(Float)
+    ib_port_xmit_data_delta: Mapped[float | None] = mapped_column(Float)
+    ib_port_rcv_data_delta: Mapped[float | None] = mapped_column(Float)
+    ib_port_xmit_packets_delta: Mapped[float | None] = mapped_column(Float)
+    ib_port_rcv_packets_delta: Mapped[float | None] = mapped_column(Float)
+    ib_port_xmit_wait_delta: Mapped[float | None] = mapped_column(Float)
+    ib_port_xmit_discards_delta: Mapped[float | None] = mapped_column(Float)
+    ib_sq_num_rnr_delta: Mapped[float | None] = mapped_column(Float)
+    ib_sq_num_to_delta: Mapped[float | None] = mapped_column(Float)
+    ddp_step_time_ms: Mapped[float | None] = mapped_column(Float)
+    step_time_observed_at: Mapped[float | None] = mapped_column(Float)
+    quality: Mapped[dict] = mapped_column(JSONB)

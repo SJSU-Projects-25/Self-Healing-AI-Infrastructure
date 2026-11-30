@@ -7,9 +7,9 @@ ENV UV_LINK_MODE=copy \
     PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --extra inference --extra api --no-install-project
+RUN uv sync --locked --extra inference --extra api --extra dashboard --no-install-project
 COPY . .
-RUN uv sync --locked --extra inference --extra api \
+RUN uv sync --locked --extra inference --extra api --extra dashboard \
     && useradd --create-home --uid 10001 lens \
     && chown -R lens:lens /app
 USER lens

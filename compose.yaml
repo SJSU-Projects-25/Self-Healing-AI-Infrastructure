@@ -16,6 +16,32 @@ services:
       retries: 20
     restart: unless-stopped
 
+  dashboard:
+    profiles: ["dashboard"]
+    image: lens-dashboard:local
+    build:
+      context: .
+      dockerfile: containers/Dockerfile.dashboard
+    user: "${LOCAL_UID:?Set LOCAL_UID to your user ID}:${LOCAL_GID:?Set LOCAL_GID to your group ID}"
+    environment:
+      LENS_API_URL: http://api:8000
+      LENS_READER_TOKEN_FILE: /run/secrets/reader_token
+    secrets:
+      - reader_token
+    volumes:
+      - ./data:/app/data:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${LENS_DASHBOARD_PORT:-8501}:8501"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
   migrate:
     image: lens-api:local
     build:
@@ -58,6 +84,8 @@ secrets:
     file: ./secrets/postgres_password
   database_url:
     file: ./secrets/database_url
+  reader_token:
+    file: ./secrets/reader_token
 
 volumes:
   postgres_data:

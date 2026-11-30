@@ -16,7 +16,7 @@ inference = [
     "scikit-learn==1.7.2",
     "joblib==1.5.2",
 ]
-dashboard = ["streamlit>=1.36,<2", "plotly>=5.22,<7", "pandas==2.2.3"]
+dashboard = ["streamlit>=1.49,<2", "plotly>=5.22,<7", "pandas==2.2.3", "pyarrow>=16,<20"]
 api = [
     "fastapi>=0.115,<1",
     "uvicorn>=0.34,<1",

@@ -1,6 +1,6 @@
 # Local development
 
-The implementation provides a locked Python environment, the `telemetry-v1` contract, a legacy batch converter, model regression checks, PostgreSQL migrations, and authenticated HTTP ingestion. Publishing, asynchronous inference, and live UI integration are subsequent backlog items. See [local ingestion](ingestion.md) for the runnable API stack.
+The implementation provides a locked Python environment, the `telemetry-v1` contract, a legacy batch converter, model regression checks, PostgreSQL migrations, authenticated ingestion/query APIs, and a Streamlit monitoring workspace. Publishing and asynchronous inference are subsequent backlog items. See [local ingestion](ingestion.md) and [monitoring setup](monitoring.md) for the runnable stack.
 
 ## Environment
 
@@ -9,7 +9,7 @@ Use Python 3.11 and uv. The saved model was verified with NumPy 1.26.4, pandas 2
 From the repository root:
 
 ```bash
-uv sync --locked --extra inference --extra api
+uv sync --locked --extra inference --extra api --extra dashboard
 make check
 make replay-baseline
 ```

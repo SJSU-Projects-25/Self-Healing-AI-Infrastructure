@@ -4,7 +4,7 @@ CMPE 295A/B Master's Project — San Jose State University
 
 Implementation planning: [system design](docs/implementation-plan.md) and [implementation backlog](docs/implementation-backlog.md). The first release covers monitoring and alerting, with external inference and containerized application services; automatic remediation is deferred. Implementation began on November 30, 2026.
 
-Implementation includes the locked development environment, telemetry contract, legacy replay adapter, and authenticated PostgreSQL ingestion API. See [local development](docs/development.md), [local API setup](docs/ingestion.md), and [the ingestion contract](docs/contracts.md) for setup, checks, and current capabilities.
+Implementation includes the locked development environment, telemetry contract, legacy replay adapter, authenticated PostgreSQL ingestion/query APIs, and a Streamlit monitoring workspace. See [local development](docs/development.md), [local API setup](docs/ingestion.md), [monitoring setup](docs/monitoring.md), and [the ingestion contract](docs/contracts.md) for setup, checks, and current capabilities.
  
 > **Team:** Ashish Bhusal · Madhunica Balasubramanian · Nishan Paudel · Saim Sheikh
 > 

@@ -1,0 +1,184 @@
+# LENS Implementation Backlog
+
+Date: November 30, 2026. Architecture status: proposed for approval. See [the system design](implementation-plan.md) for data semantics and operational policies.
+
+Each numbered item is a reviewable work package. Some packages intentionally contain more than one commit: contracts, behavior, and integration should remain easy to review. Commit messages below are proposed messages, not a claim that implementation exists. Update this file with actual status, validation evidence, and commit IDs as work completes.
+
+## 1 Planning baseline
+
+Status: documentation prepared. No application implementation is included.
+
+- Commit: `docs: define LENS architecture and implementation backlog`.
+- Deliverables: this backlog and the architecture, decisions, contracts, deployment constraints, and release gates.
+- Acceptance: user can approve the proposed stack and delivery sequence before coding.
+
+## 2 Reproducible development and model baseline
+
+Dependencies: architecture approval.
+
+- Commit: `build: add locked Python environments and developer checks`.
+- Add package metadata and separate dependency groups for collector/publisher, API, inference, dashboard, testing, and model training. Preserve the verified model runtime; lock resolved transitive versions.
+- Add focused lint/format/test commands, a minimal root ignore file, and a safe environment example. Keep `tmp/` user materials untouched and untracked.
+- Commit: `test: capture legacy replay and model compatibility baseline`.
+- Add a small deterministic fixture and reference model/feature manifest. Keep artifact hashes separate from test predictions so tests detect meaningful behavioral changes.
+- Acceptance: a clean local environment loads the trusted model, passes existing tests, and reproduces the documented job 90538 replay. Full data replay is a separate explicit check.
+
+## 3 Recover the canonical HPC experiment
+
+Dependencies: architecture approval and Madhu's deployed workload/scripts.
+
+- Commit: `fix(hpc): reconcile live runner paths and version experiment workload`.
+- Recover the missing instrumented DDP workload; make the checked-in submission script call the correct runner. Preserve experiment semantics and native CUDA/NCCL/IB integration.
+- Commit: `fix(hpc): validate prerequisites and preserve workload exit status`.
+- Add preflight for paths, writable shared output, model comparison environment if enabled, IB tools, and workload arguments. Make failed required processes visible; preserve Slurm/workload failure codes through cleanup and timeouts.
+- Acceptance: shell/Python syntax checks pass; one documented checkout and setup path contains every dependency; a short allocated job produces completed-step timestamps and per-node telemetry. No extra GPUs are reserved for monitoring.
+- Unblocked alternative: use recorded replay while waiting for recovered files or HPC scheduling.
+
+## 4 Version the ingestion contract
+
+Dependencies: package baseline. HPC recovery is not required for local work.
+
+- Commit: `feat(contracts): define versioned telemetry batches and identities`.
+- Specify the envelope/sample/step schemas, stable identities, UTC time precision, null/quality handling, canonical semantic hash, request limits, receipt response, and job lifecycle metadata.
+- Commit: `feat(replay): adapt legacy batches to the ingestion contract`.
+- Add a deterministic adapter for `health-v1` and recorded telemetry. Preserve node/GPU identity and completed-step observation time. Replay mode must be explicit and must not create live notifications for historical runs.
+- Acceptance: fixtures cover repeated content, changed content under the same identity, duplicate JSON keys, non-finite values, missing metrics, unsupported schemas, and size limits. Publish contract examples and compatibility rules in `docs/contracts.md`.
+
+## 5 PostgreSQL storage and ingestion API
+
+Dependencies: contract.
+
+- Commit: `feat(storage): add PostgreSQL schema and versioned migrations`.
+- Add runs, immutable batch receipts, durable processing state, model metadata, and required uniqueness constraints. Add derived tables when their consumer is implemented rather than designing unused repositories.
+- Commit: `feat(api): persist authenticated telemetry batches idempotently`.
+- Add scoped publisher authentication, validation, atomic insert/pending state, matching receipts, conflict behavior, and health endpoints. Never run inference in the request.
+- Acceptance: real PostgreSQL integration tests verify durable acknowledgements, duplicates, conflicts, rollback, and database-down behavior. A timeout after server commit is safe to retry. No unauthenticated production ingestion route exists.
+
+## 6 First containerized vertical slice
+
+Dependencies: storage/API and replay adapter.
+
+- Commit: `build(containers): add API and PostgreSQL development stack`.
+- Add app image, PostgreSQL service, persistent volume, one-shot migrations, health checks, and test/replay profiles. Pin supported image versions; record digests for releases.
+- Commit: `feat(dashboard): chart ingested replay telemetry through the API`.
+- Add bounded telemetry query and a minimal Streamlit live-data view. Preserve the existing recorded dashboard.
+- Acceptance: one documented Compose workflow starts a clean stack, accepts a known replay batch, survives service restart, and shows stored measurements. This is the first demonstration milestone; advanced inference and UI do not block it.
+
+## 7 Reliable lightweight batch production
+
+Dependencies: contract; recovered HPC scripts for live acceptance.
+
+- Commit: `refactor(collection): separate batch production from model inference`.
+- Reuse the current reader/batcher without making payload production depend on model loading. Keep local comparison predictions optional. Introduce bounded incremental reading and stable manifest/session identities.
+- Commit: `fix(collection): persist batch progress and publish completed files atomically`.
+- Handle complete CSV records, crash reconciliation, source replacement/truncation, stable sequences, atomic writes, multi-GPU identity, and bounded resources.
+- Commit: `fix(collection): handle late sources and flush final telemetry windows`.
+- Add grace/closure policy, missing-source quality, historical corrections, lifecycle completion, and orderly final flush.
+- Acceptance: append-driven tests recover every input sample exactly once by identity across restarts, including the previously omitted final rows; partial writes never become publishable; delayed nodes remain visible. Verify shared-filesystem behavior in HPC separately.
+
+## 8 HTTPS publisher and outage recovery
+
+Dependencies: API, contract, completed batch files.
+
+- Commit: `feat(publisher): forward completed batches with durable receipts`.
+- Add native CLI and small container entry point, token-file support, TLS verification, receipt matching, SQLite acknowledgement ledger, and a single-publisher guard.
+- Commit: `feat(publisher): add retries backlog limits and failure visibility`.
+- Implement retry/backoff policy, auth pause, payload quarantine, fair run scheduling, retention, disk-budget backpressure, and status reporting.
+- Acceptance: stop the API, restart the publisher, drop the HTTP acknowledgement after commit, and replay files. Stored sample/batch identities remain unique; no pending file is removed before a valid durable receipt.
+- Live gate: verify approved host, shared path, endpoint access, and publisher lifetime. Provide an SSH-pull mode if the approved route requires it.
+
+## 9 Causal features and corrected model candidate
+
+Dependencies: baseline and contract. Can proceed against stored replay independently of live transport.
+
+- Commit: `refactor(features): share versioned causal transformations`.
+- Extract shared training/replay/inference feature code. Correct run/session boundaries, backward step joins, predecessor handling, rolling windows with jitter/gaps, and quality eligibility. Preserve IB feature units.
+- Commit: `fix(model): evaluate corrected features with complete job grouping`.
+- Group all nodes from the same experiment together, keep markers out of inputs, and separate threshold tuning from held-out evaluation. Retrain a candidate if feature semantics change.
+- Acceptance: future rows cannot change earlier feature values; incremental and reference features agree under the defined semantics; missing critical inputs prevent misleading healthy results. Publish legacy-versus-corrected evaluation and a versioned model manifest before promoting the candidate.
+- Dependency note: coordinating a candidate artifact with Saim does not block raw ingestion or the dashboard.
+
+## 10 Durable inference worker
+
+Dependencies: storage, corrected feature implementation, approved model bundle.
+
+- Commit: `feat(processing): claim and retry persisted batches safely`.
+- Add leases/fencing, per-run ordering, bounded attempts, failed-work visibility, and idempotent derived storage. Load a trusted bundle once per worker and cap model threads for the host.
+- Commit: `feat(processing): recover history and handle sequence gaps`.
+- Rebuild rolling context/checkpoints after restart, implement bounded gap waiting, and separate historical correction/recomputation from current incident state.
+- Acceptance: kill the worker before and after derived writes, expire a claim, repeat batches, and deliver adjacent batches out of order. Checkpoints, predictions, and processing state remain consistent; processing stays outside HTTP requests.
+
+## 11 Incident state and application alerts
+
+Dependencies: ordered predictions and quality state.
+
+- Commit: `fix(incidents): require causal consecutive contention evidence`.
+- Implement candidate/confirmed/resolved state, stable IDs, actual confirmation time, strict class continuity, gaps, warmup, and separate data freshness.
+- Commit: `feat(alerts): persist deduplicated incident notifications`.
+- Persist one in-application confirmation/resolution intent per transition. Preserve unresolved state when data becomes stale; close ended monitoring with a truthful reason.
+- Acceptance: alternating pause/contention never satisfies a contention streak; pauses stay informational; the sixth qualifying healthy sample can resolve according to the configured rule; restart/replay cannot duplicate a transition. External notifications remain optional.
+
+## 12 Complete the Streamlit monitoring experience
+
+Dependencies: query API; incident pages depend on incident state.
+
+- Commit: `feat(dashboard): add run freshness and incident overview`.
+- Add live/recorded modes, run/node/GPU filtering, source freshness, processing lag, publisher backlog, and open incident cards.
+- Commit: `feat(dashboard): add linked telemetry and incident evidence views`.
+- Reuse Plotly charts, show model probabilities, source quality, evidence, recovery, and separate measurement/receipt times. Add bounded API downsampling and refresh-aware caching.
+- Commit: `fix(dashboard): discover nested recorded experiments`.
+- Preserve label comparison and marker overlays while clearly distinguishing ground truth from predictions.
+- Acceptance: exercise empty/loading/stale/error/ended states, nested experiments, live updates, and one full healthy-contention-recovery story. Capture a reviewed wireframe before substantial UI styling.
+
+## 13 Release containers and continuous checks
+
+Dependencies: develop incrementally from the first container slice; complete before cloud release.
+
+- Commit: `build(containers): package worker dashboard and operations profiles`.
+- Add worker/dashboard/proxy and one-shot backup/restore/model-training workflows, secret mounts, non-root app users, model read-only mounts, resource limits, and release tags.
+- Commit: `ci: validate PostgreSQL workflows and release images`.
+- Add lint, focused types, unit tests, real PostgreSQL integration, small replay/recovery tests, image builds, and dependency/image checks. Pin CI actions appropriately.
+- Acceptance: CI needs no HPC/cloud credentials; external runtime state survives container replacement; amd64 release images pass a smoke test. Use native collector execution unless HPC container support is verified.
+
+## 14 Approved AWS deployment and recovery
+
+Dependencies: local acceptance, account inventory, hostname/TLS route, approved spending limit.
+
+- Commit: `infra: define budget-conscious AWS deployment`.
+- Add a small Terraform plan for the selected existing/new resources, private encrypted backup storage, scoped IAM, restrictive networking, and deployment outputs. Keep remote state protected; provision its backend deliberately if needed.
+- Commit: `ops: document deploy backup restore and rollback`.
+- Add Compose production configuration, release/migration commands, off-host backup retention, restore drill, budget tracking, and cleanup inventory.
+- Acceptance: review the resource/cost plan before apply; verify actual Free Tier/credits; deploy pinned images; restore to a clean database; replay a known batch; rotate a token; test rollback. A resize has its own estimate and approval.
+- Alternative: keep the full application local until a viable AWS footprint is approved. This preserves the same application contracts and images.
+
+## 15 Independent validation and demo freeze
+
+Dependencies: complete external flow and available HPC slots.
+
+- Commit: `test(e2e): cover live delivery and recovery scenarios`.
+- Add representative replay scenarios and deterministic failure drills; keep fresh HPC runs and full evaluations as explicit validation jobs.
+- Commit: `docs: record system evaluation and demo runbook`.
+- Record new healthy, pause, and contention experiments; event metrics, latency, overhead, resource consumption, recovery, and limitations; exact setup and demo commands; architecture image; selected incident evidence.
+- Acceptance: one independent contention episode is confirmed and resolved with evidence; healthy/pause experiments meet the agreed false-alert criterion; outage recovery preserves identities and stale state; the demo also runs from recorded data when HPC is unavailable.
+- Target: stable recording build by December 6, deliverables December 7, and expo preparation through December 10. Cut optional channels, styling, and scaling additions before cutting recovery correctness.
+
+## 16 Dependency sequence
+
+```text
+Design approval
+  -> development baseline -> contract -> PostgreSQL/API -> containerized replay/chart
+  -> HPC recovery -> reliable batch producer -> publisher -> live external delivery
+  -> causal features/model -> durable inference -> incidents -> full dashboard
+  -> complete release checks -> approved AWS plan -> deployment and restore drill
+  -> independent evaluation -> recording freeze and expo handoff
+```
+
+These are dependency tracks, not instructions to use parallel agents. Local API/storage work can advance while HPC files are recovered. Raw charts can be demonstrated while a corrected model is evaluated. Introduce the worker only after the persisted batch contract is stable.
+
+## 17 Commit and review policy
+
+Keep each commit focused on one observable capability or fix; separate broad mechanical moves from behavior changes. Run checks appropriate to the changed surface before committing and record material validation in the commit/PR description. Maintain passing migrations and a runnable documented path at every integration checkpoint.
+
+Use the proposed Conventional Commit style with clear scope and concrete behavior. Split a package if its diff is no longer understandable independently. Stage explicit task files, inspect the staged diff, and preserve unrelated changes. Do not silently amend published work, push, merge, or deploy infrastructure as part of a local code commit. Link completed work to its actual commit ID here or in the project tracker.
+
+Proposed coordination: Ashish owns application/deployment integration, Madhu supplies canonical HPC scripts and helps validate live collection, and Saim reviews feature/model changes and independent evaluation. These assignments need team agreement; they are not instructions sent to teammates.

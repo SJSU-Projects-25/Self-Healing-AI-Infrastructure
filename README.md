@@ -1,6 +1,8 @@
 **Self-Healing AI Infrastructure utilizing GPU and Network Telemetry**
 
 CMPE 295A/B Master's Project — San Jose State University
+
+Implementation planning: [system design](docs/implementation-plan.md) and [implementation backlog](docs/implementation-backlog.md). The proposed first release covers monitoring and alerting, with external inference and containerized application services; automatic remediation is deferred. Architecture choices remain subject to review.
  
 > **Team:** Ashish Bhusal · Madhunica Balasubramanian · Nishan Paudel · Saim Sheikh
 > 

@@ -1,24 +1,25 @@
 # Project information and handoff
 
-Last updated: **November 30, 2026**, America/Los_Angeles. Branch at this checkpoint: `feat/hpc-demo-delivery`. This is the current handoff for continuing on another machine or with another assistant. Read it first, then inspect `git status` and recent commits: running services and local data may have changed since this checkpoint.
+Last updated: **December 1, 2026**, America/Los_Angeles. Branch at this checkpoint: `feat/hpc-demo-delivery`. This is the current handoff for continuing on another machine or with another assistant. Read it first, then inspect `git status` and recent commits: running services and local data may have changed since this checkpoint.
 
 ## Purpose and current result
 
 Self-Healing AI Infrastructure (LENS) is the SJSU CMPE 295 project for diagnosing distributed GPU training problems using GPU, InfiniBand and training-step telemetry. Prioritize cluster operators/platform engineers and developers investigating slow jobs. The intended minimum is lightweight collection across authorized nodes, five-second HTTPS batches, bounded outage storage, server-side saved-model processing, real-time investigation and confirmed alerts. Automatic remediation follows monitoring and alerting.
 
-**Working today:** finite Slurm capture → restart-safe batching/publishing → authenticated FastAPI → PostgreSQL inbox → saved-model worker → versioned predictions → React investigation console with per-source health tracks, persisted incident lifecycle, audit history and acknowledgement. Streamlit remains available for raw/recorded exploration. This is an experimental local demo, not a production-ready cluster-wide monitoring service. Durable incidents and an operator-only acknowledgement workflow now form the in-app alert inbox; external notification delivery and controlled demo playback remain pending.
+**Working today:** allocation-scoped Slurm capture → restart-safe batching/publishing with an opt-in one-hour rolling outbound buffer → authenticated FastAPI → PostgreSQL inbox → saved-model worker → versioned predictions → React investigation console with per-source health tracks, persisted incident lifecycle, audit history and acknowledgement. Streamlit remains available for raw/recorded exploration. This is an experimental local demo, not a production-ready cluster-wide monitoring service. Durable incidents and an operator-only acknowledgement workflow now form the in-app alert inbox; external notification delivery and controlled demo playback remain pending.
 
 ## Architecture and component map
 
 ```text
 Allocated Slurm nodes
-  src/telemetry_poller.py -> CSV GPU/IB measurements
-  src/ddp_workload.py + src/training_progress.py -> opt-in completed-step JSONL
+  src/telemetry_poller.py -> CSV GPU/IB measurements (optional bounded segments)
+  src/ddp_workload.py + src/training_progress.py -> opt-in completed-step JSONL (optional bounded segments)
        | shared run files
-Finite login-node gateway: scripts/run_demo_gateway.py
-  lens/collection.py + lens/progress_collection.py -> five-second JSON + SQLite journals
+Allocation-scoped gateway: scripts/run_demo_gateway.py
+  lens/collection.py + lens/progress_collection.py + lens/spool.py
+       -> five-second JSON + SQLite journals, bounded live outbound retention
   lens/publisher.py -> HTTPS, validated durable receipts + SQLite acknowledgements
-       | optional API-only Cloudflare Quick Tunnel
+       | private reverse SSH forward (or separately approved API-only tunnel)
 FastAPI: lens/api/ -> atomic raw batches and indexed telemetry/progress in PostgreSQL
        | durable batch inbox with fenced, run-scoped leases
 Worker: lens/worker.py + lens/storage/worker.py + lens/inference.py
@@ -33,7 +34,7 @@ Streamlit: dashboard_app.py -> raw measurements and recorded experiment explorer
 | Area | Main sources and behavior |
 | --- | --- |
 | Contracts | `lens/contracts/`: telemetry-v1/v2, training-progress-v1; strict validation and immutable identities |
-| Collection | `lens/collection.py`, `lens/progress_collection.py`: incremental complete-line reads, durable cursors/outboxes, restart reconciliation |
+| Collection | `lens/collection.py`, `lens/progress_collection.py`, `lens/recording.py`: incremental complete-line reads, durable cursors/outboxes, restart reconciliation |
 | Delivery | `lens/publisher.py`: bounded HTTP requests, retries/backoff, receipt verification, restart-safe acknowledgements |
 | Storage | `lens/storage/`, `migrations/`: PostgreSQL raw batches, indexed samples/steps, models, predictions, incidents and audit history |
 | Queries | `lens/api/queries.py`: runs, telemetry, series, investigation, predictions, health, incidents; scoped reader queries and operator-only acknowledgement |
@@ -48,13 +49,17 @@ PostgreSQL currently acts as both storage and the durable work queue. No Kafka, 
 
 1. Locked Python development environment, versioned contracts, legacy conversion and model regression fixtures.
 2. Atomic authenticated ingestion, semantic deduplication/conflict rejection, explicit migrations and scoped bounded reads. Separate hashed publisher/reader credentials; reader secrets remain server-side.
-3. Finite two-node HPC demo, HTTPS forwarding, durable CSV cursors/outboxes and publisher acknowledgements. SQLite uses login-node local disk, never active NFS state.
+3. Finite two-node HPC demo, private SSH forwarding or HTTPS delivery, durable CSV cursors/outboxes and publisher acknowledgements. SQLite uses login-node local disk, never active NFS state.
 4. GPU identity/model/capacity via telemetry-v2. Historical missing identity/capacity remains unknown; utilization is kernel activity, not useful compute efficiency or MFU.
 5. Distinct completed DDP steps with training-session/rank identities, explicit GPU completion timing, warmup exclusion and clock-discontinuity quality flags. Legacy running averages are not presented as causal instantaneous steps.
 6. Durable asynchronous inference: one leased batch/run at a time, parallel work across runs, fenced completion, bounded retries and idempotent predictions. Schema upgrade/downgrade/rebuild and restart behavior have integration coverage.
 7. React classification panel: whole-window class/eligibility counts, newest 20 outputs, model scores/version, queue state and measurement/processing timestamps. Explicit refresh and node/time filters apply.
 8. Model health tracks, detection summary, exact observed abnormal periods shaded on GPU/network/completed-step charts, source/time drill-down and recovery evidence. Historical data is labeled recorded; missing data is never healthy.
 9. Persistent incident worker with stable IDs, atomic checkpoints/state/events, suspected → confirmed → recovered lifecycle, stale/dismissed evidence, saved 5/10-minute model context and an in-app incident inbox. Acknowledgement requires a separate operator credential, records review without resolving health, and is idempotent. This is experimental local functionality; no external notifications or remediation.
+
+10. Opt-in live rolling spool: one-hour measurement/enqueue age limit and 256 MiB combined retained SQLite/payload budget; prompt acknowledged cleanup, oldest-first eviction, persistent loss counters and crash-safe retirement. Standalone archival/replay commands preserve their inputs. Poller zero-duration mode follows workload lifetime with signal/exit cleanup; gateway zero-deadline mode requires explicit rolling state. Raw archives/logs are outside the outbound bound and have a separate managed policy below. See [allocation lifetime and retention](hpc-demo.md).
+
+11. Opt-in managed raw recording: 4 MiB/60-second numbered segments, at most 16 per stream, 64 MiB filesystem reserve checks, synced seals and cursor-based raw retirement. Session/sample sequence remains stable across CSV segments; step identities are unchanged. Raw quota or logging failure stops the owned workload rather than silently delete unread recordings. Poller/training/gateway child logs retain three 1 MiB files each with signal forwarding and preserved failure codes. Fresh demo submissions enable managed mode; standalone writers remain archival by default. Completed run directories and historical research archives are excluded. No server schema, model or wire-contract version changed.
 
 ### Model and detection semantics
 
@@ -76,15 +81,18 @@ These database runs existed on the development laptop at this checkpoint; clonin
 
 | Run | Verified evidence |
 | --- | --- |
-| `label2_extensive_90538` | 1,440 replay measurements, 72 batches, g2/g7. Actual saved-model outputs: **826 healthy + 480 IB contention**, 120 warming up, 14 unavailable. Two sustained source detections, each 240 observations over 119.5s, followed by observed recovery; two persisted recovered incidents and six audit events. Legacy step proxy; historical, not a live incident. |
-| `hpc-demo-177015` | Fresh completed Slurm capture: 558 telemetry samples, 1,852 distinct completed steps (926/rank, g2/g4), 10 warmup, 1,842 eligible steps; steady pooled P95 ≈92.1ms. 222 eligible predictions healthy, 120 warming up, 216 unavailable. Two P100 identities recorded. Allocation completed and released. |
-| `hpc-demo-176952` | Earlier real two-node capture, 556 measurements; no completed-step evidence. |
-| `hpc-demo-176952-capacity-replay` | Explicit replay of that capture, 556 measurements; 12GiB reported capacity, 16.6% peak matched memory, unknown device model/UUID. Not additional live collection. |
-| `local-api-smoke` | One sample; warming up, not a healthy conclusion. |
+| `label2_extensive_90538` | Rebuilt from tracked recordings: 1,440 replay measurements, 72 batches; 826 healthy, 480 IB contention, 120 warming up, 14 unavailable. Two recovered persisted incidents. Historical step proxy; no restored operator acknowledgement history. |
+| `recovered-hpc-demo-177015` | Replayed preserved capture: 558 measurements, 1,852 steps, 64 batches. 222 healthy predictions, 120 warming up, 216 unavailable. Original completed allocation used g2/g4; this restored run is explicitly replay. |
+| `recovered-hpc-demo-176952` | Replayed preserved capture: 556 measurements, 29 batches; all model outputs unavailable because completed-step evidence is absent. |
+| `hpc-demo-177516` | Fresh two-P100 g4/g5 test: 559 measurements, 1,226 steps, 51 batches. Raw CSV/JSONL counts match stored counts; 106 healthy predicted outputs, 120 warming up, 333 unavailable. Slurm COMPLETED/0:0, no queued/running allocation afterward. No outbound drops or pending batches; closed journals pass integrity checks and retain 128 KiB. |
+| `hpc-demo-178147` | December 1 collector-only test: one P100 on g2, 75 seconds, poller `--duration 0`. Collector continued after submission SSH exited, then stopped cleanly on explicit SIGTERM. All 150 raw samples match API count, 16 batches completed, no drops/pending/failed work; all outputs unavailable because no training steps were recorded. Slurm COMPLETED/0:0; GPU released. Closed SQLite journals pass integrity checks. |
+| `hpc-demo-178148` | Managed-recording smoke test on g2/g4: 558 telemetry samples, 1,740 steps, 67 completed batches. Live raw rotations and final cursor-based retirement succeeded, no drops/pending work, 128 KiB retained outbound state, Slurm COMPLETED/0:0. No raw segment files remained after completion. No stress injection. |
 
-Latest validation: **170 Python tests passed** against disposable PostgreSQL, **14 browser tests passed** against the production console using isolated Brave with one worker; Ruff, formatting, TypeScript and API/console image builds passed. Visual review confirmed real contention tracks/bands, issue drill-down and mobile layout without page overflow or JavaScript errors. The inference checkpoint persisted 3,111 prediction/eligibility records; incident backfill retained them and produced two incidents/six events across five run/model cursors. Incident identity, evidence, events and checkpoints are checked across restart. This is functional verification, not a scale/overhead benchmark or fresh all-cluster evaluation.
+The backend was recreated on this Mac using new private credentials, not restored from the old full database. The earlier December 1 checkpoint had **232 completed batches**, with zero pending/processing/failed. Managed-recording smoke job `178148` added 67 delivered batches; hour-long trial `178150` is in progress and current counts must be queried. Prior runs such as the capacity replay and local API smoke were not recreated. Old operator acknowledgements/audit history were not recovered; incidents above were recomputed from recordings. No permanent collector service is installed. At this implementation checkpoint, authorized one-hour trial `178150` is running, with a 61-minute hard allocation limit; recheck Slurm before assuming it remains active.
 
-Ignored local artifacts: `spool/inference-review/`, `spool/health-review/`, `spool/incident-review/`, `spool/hpc-demo-177015/`. The historical Label 2 CSVs are tracked under `data/Label2/label2_extensive_90538/`; model fixtures are tracked under `tests/fixtures/`. Docker build contexts deliberately exclude raw `data/` and private artifacts.
+Latest validation: **210 tests passed** against disposable PostgreSQL, including raw retirement before a lost server reply, restart-safe cleanup, source identity continuity, quota/free-space failure, byte-exact bounded logs, signals and node-child failure propagation. Ruff/formatting, shell syntax and diff whitespace checks passed. The Mac native suite passed 155 tests with 55 PostgreSQL tests explicitly skipped; the disposable PostgreSQL suite passed all 210. Real Mac subprocess tests exercise the rolling poller and bounded child logs. API/worker/console remain running; the new collector code is checksum-verified in a separate private HPC deployment. The prior backend images remain functional because API/worker behavior did not change. Browser/TypeScript checks were not repeated for this collector-only change. These checks do not establish multi-day stability, scale or independent alert accuracy.
+
+Private evidence: `secrets/hpc-recovery/2026-11-30/` contains old capture recovery, fresh job `177516` raw results/closed journals with SHA-256 inventory, and `lens-restored.dump` (PostgreSQL custom-format archive, readable table-of-contents verified). No isolated restore drill or off-machine backup has been performed. Deployment manifest and smoke log are under `spool/hpc-deployments/`; restored replay state is under `spool/restored-hpc/` and `spool/restored-label2/`. These ignored artifacts and credentials do not travel with Git. Historical Label 2 CSVs and model fixtures remain tracked; image contexts exclude raw/private artifacts.
 
 ## Start on another machine
 
@@ -112,6 +120,67 @@ The API is <http://127.0.0.1:8000>, readiness `/health/ready`, interactive docs 
 A fresh database is empty. Provision a separate publisher via [ingestion setup](ingestion.md#create-a-publisher-credential), then follow the [recorded replay](development.md#legacy-batch-conversion) or [finite HPC demo](hpc-demo.md) runbooks. `make replay-baseline` checks/converts recorded data in temporary storage; it does **not** restore database runs. Cluster IDs must match credentials. Do not label replay data live, fabricate missing measurements or force classifier outputs.
 
 Do not start public ingress automatically on another machine. If a temporary tunnel is authorized, use `compose.demo.yaml` and follow [the tunnel runbook](hpc-demo.md#start-local-services-and-the-tunnel); the hostname can change. Keep normal TLS verification and credentials out of redirects. Never expose PostgreSQL or the unauthenticated local UI publicly. Existing authorization was for the development demo; re-check its scope before changing exposure or services.
+
+### Current Mac and SJSU connection
+
+Local Compose project `lens-local-ingestion` runs PostgreSQL, API, inference worker, incident worker and console. Python 3.11.18 is installed in the locked `.venv`. API and console listen only on loopback at the URLs above; no public ingress is running. Source-read permissions in API/worker images now support non-root runtime even when checkout files were mode 0600; secret permissions remain private.
+
+SJSU access currently uses a private UTM Ubuntu VM with OpenConnect 9.21 and Student-SSO (`sjsu-student-okta`), allowing the host's existing VPN to remain active. Resume using private `secrets/sjsu-vpn/README.md` and `ssh_config`; VM image, keys, host verification and authentication are machine-local. User enters VPN/Duo/SSH credentials directly. Do not put passwords or auth cookies in chat or logs. SSH uses the verified university host through the VM; active SQLite belongs on approved local disk, never NFS.
+
+The private delivery route is a reverse SSH forward from HPC `127.0.0.1:18000` to Mac `127.0.0.1:8000`. Re-establish it after reconnect as documented in [the HPC runbook](hpc-demo.md); it is session-dependent, not a permanent endpoint. Both the Mac backend and SSH/VPN must remain available for delivery. Dedicated reader/local publisher/HPC publisher token files are under ignored `secrets/`. A fresh private source deployment and successful short job validated this route; do not assume other old deployment directories use current code.
+
+### Managed recording deployment and active validation
+
+The managed-recording source package is isolated from older deployments. Private
+artifacts and SHA-256 source manifest are under `spool/hpc-segment-trial/`.
+The smoke deployment ends `_20261201_409e062`; the hour-long deployment ends
+`_20261201_trial`. Both use the existing scoped publisher credential and private
+reverse SSH route. `LENS_DEMO_SECONDS=3600 bash scripts/start_hpc_demo.sh` selects
+the one-hour target with a 61-minute allocation ceiling. Old uploaded source
+roots remain unchanged. Read [the recording/run procedure](hpc-demo.md#managed-raw-recordings-and-child-logs)
+before using the destructive-to-managed-segments opt-in mode. Never point cleanup
+at historical experiment directories or place active SQLite on NFS.
+
+Trial `178150` runs on g2/g4. Its launcher/gateway are in a finite remote tmux
+session; local watcher `spool/hpc-segment-trial/watch_trial.py` records checkpoints
+and interrupts only the reverse SSH delivery route for two minutes, restoring
+it automatically. That is an endpoint-unreachable drill, not a database stop.
+The Mac backend remains available. Authentication, SSH forwarding, tmux and this
+watcher are runtime state outside Git; do not assume they survive another machine.
+Slurm always enforces the allocation ceiling. The smoke-tested finite end-of-run auditor (`spool/hpc-segment-trial/audit_run.py`)
+is waiting for the hour run to complete. It checks Slurm release, durable outbox
+counts against API/DB totals, sequence continuity, queue drain, SQLite integrity,
+raw/log bounds and collector CPU/RSS, then makes a private database backup. Its
+future result is `spool/hpc-segment-trial/audit-178150/report.json`; require
+`passed: true` before calling the hour validated. The completed smoke audit is
+`audit-178148/report.json` (`passed: true`), with 279 contiguous samples/node and
+870 contiguous steps/rank. Both smoke pollers peaked at 21,620 KiB RSS and used
+3.07–3.24 CPU seconds over roughly 140 seconds (~2–2.3% of one core). These are
+resource-use observations, not a causal training-overhead comparison. Its
+`lens-after-run.dump` archive table of contents passed; no restore/off-host drill
+was performed. Standalone CLI rejection of managed inputs was added locally
+after trial upload; that guard does not affect its rolling-gateway code path.
+Source manifests pin each actual uploaded version; do not overwrite the active
+deployment while testing.
+
+### Observed scheduling feasibility (December 1)
+
+Slurm `--test-only` accepted one-P100 requests at the configured ceilings:
+`gpuqs` 2 days + 1 hour, `gpuqm` 7 days + 1 hour, `gpuql` 14 days + 1 hour.
+No long job was submitted. GPU partition QoS limits this user to two nodes;
+QoS preemption/requeue is configured. A finite allocation can keep the collector
+running independently of its submitting terminal, as job `178147` verified;
+it is not an uninterrupted or permanent monitoring service. Cron exists and
+`crond` is active on the login host; this user had no entries, none were added,
+and site policy on recurring/persistent monitoring has not been established.
+See [scheduling evidence and limits](hpc-demo.md#longer-allocations-and-cron-feasibility).
+
+Private evidence for job `178147` is under `spool/hpc-lifetime-experiment/`,
+including submission script, non-submitting validation output, running/final
+scheduler checks, gateway log, raw/state archive and API reconciliation. This
+fresh run is newer than the November 30 database backup. The backend/console
+were reachable; VPN and HPC SSH were reauthenticated by the user. No cron,
+permanent service or long GPU reservation is left running.
 
 ### What must be transferred separately
 
@@ -144,7 +213,7 @@ Database tests otherwise skip without an explicitly disposable `LENS_TEST_DATABA
 ## Required next work
 
 1. **Controlled Label 2 demo:** qualify real healthy → contention → recovery recording through the same ingestion/worker/incident path. Add Start/Pause/Resume/Stop/Reset, unique demo runs, visible Demo labeling, original-time playback and healthy-history priming. Measure trigger-to-prediction/confirmation latency. Never force model labels or require real cluster stress. Current recorded evidence view is not this controlled demo.
-2. **Bounded long-running HPC collection:** explicit byte AND age bounds, keep recent data, promptly remove acknowledged payloads, drop oldest unsent records with visible gap/drop counts when necessary. Current finite producers guard state/spool around 256MiB and stop on budget; the publisher retains input files. Continuous rolling retention is not implemented.
+2. **Qualify long-running collection:** one-hour/256 MiB outbound retention and managed raw/log bounds are implemented; the new short distributed smoke test passed. Inspect the automatically generated final report for hour-long trial `178150` when available. Its two-minute private delivery-route outage recovered to zero pending batches with no observed drops during the first ten minutes; the full hour remains unverified until its final audit passes. Paired training-overhead controls, preemption/restart qualification, multi-day stability and site-approved execution/storage remain pending. A disconnected gateway can hit the raw 16-segment cap after about 16 minutes; completed-run directories still accumulate. Local loss counters exist; dedicated server-side loss reporting remains pending. Archival CLIs keep their prior behavior.
 3. **Authorized coverage:** collect from every GPU in the authorized allocation, test overhead, restarts and multi-source fairness. Current demos allocate two nodes; always-on all-cluster coverage requires administrator/site-supported deployment. No SSH access grants permission to collect arbitrary other jobs. Multi-GPU model input mapping needs qualification before serving.
 4. **Model qualification:** independently evaluate causal features, completed-step adaptation, health/pause/contention discrimination and alert metrics on held-out runs; quantify collection/recording overhead. Preserve existing compatibility fixtures and version artifacts/policies explicitly.
 5. **Release and scale:** retention/rollups, storage growth/partitioning, load testing, backup/restore, CI/release gates, authentication for public UI, then approved AWS deployment. Introduce a broker/managed services only when justified by measured load and budget. External notification channels, individual user identity, incident retention/archiving and operational alert SLOs need separate implementation and validation. Remediation remains deferred.
@@ -161,10 +230,13 @@ Suggested continuation instruction:
 
 ## Feature history and references
 
+- December 1: added managed raw segments, durable cursor-based retirement, free-space/quota failure handling, bounded signal-aware child logs and configurable finite demo duration. Short job `178148` delivered 558 samples/1,740 steps; final full suite 210 passed. One-hour job `178150` launched for real outage/retention qualification; the two-minute private-route interruption recovered to zero pending/no drops. Smoke-tested automatic final reconciliation/backup is running, with final hour results pending. All changes remain uncommitted.
+- December 1: checked account/partition/cron feasibility; validated long GPU time requests without submission and completed collector-only job `178147` (150 measurements/16 batches). Saved raw/state/API reconciliation; documented finite job limits, preemption and unresolved site policy. No production code changed or broad test suite repeated.
 - November 30: completed-step collection/storage/publishing and per-rank console evidence; last earlier checkpoint `a2d76ac`.
 - November 30: saved-model verification, leased PostgreSQL inference worker and versioned predictions/read API in `d9231a9`; classification console panel in `4936f30`.
 - November 30: bounded source health timelines, sustained detection/recovery evidence, aligned chart bands and node/time drill-down in `5649b73`; 164 Python/12 browser tests passing.
 - November 30: durable incident lifecycle, ordered audit events, five/ten-minute model context, operator acknowledgement and incident console; 170 Python/14 browser tests passing. Committed in `fb78523` (backend) and `79604c7` (console).
+- November 30: restored Mac backend and historical captures; implemented one-hour/256 MiB live outbound retention, crash-safe cleanup and allocation-lifetime collector mode. Private VM/VPN + SSH delivery validated by completed job `177516` (559 samples/1,226 steps); 194 PostgreSQL-suite tests passed. Changes awaiting review/commit; raw archive rotation and administrator-supported always-on coverage remain pending.
 - November 30: portable project handoff and repository instruction to update it after each feature. This documentation commit follows the three implementation commits above; all are local until separately pushed or transferred.
 
 Detailed sources: [implementation plan](implementation-plan.md), [backlog](implementation-backlog.md), [product direction and Aria research](product-direction.md), [development](development.md), [ingestion and worker](ingestion.md), [contracts](contracts.md), [React console](console.md), [Streamlit and migrations](monitoring.md), [HPC demo](hpc-demo.md), [model documentation](../model/README.md). Earlier checkpoint paragraphs in detailed runbooks are history; the current summary here and current code determine present status.

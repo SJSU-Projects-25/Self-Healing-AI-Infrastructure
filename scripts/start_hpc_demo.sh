@@ -11,8 +11,14 @@ job="$(bash "$root/scripts/submit_hpc_demo.sh")"
 job="${job%%;*}"
 [[ "$job" =~ ^[0-9]+$ ]] || { echo "Unexpected Slurm response" >&2; exit 1; }
 echo "Slurm job: $job; dashboard run: hpc-demo-$job"
-echo "Two GPUs, three-minute allocation limit; Ctrl-C stops forwarding, not Slurm."
-python -u "$root/scripts/run_demo_gateway.py" --root "$root" --job-id "$job" \
-    --endpoint "$endpoint" --nodes "${LENS_DEMO_NODES:-2}" --max-seconds 240 \
+echo "Collection target: ${LENS_DEMO_SECONDS:-140}s; Ctrl-C stops forwarding, not Slurm."
+echo "Gateway log: $root/results/gateway_$job.log"
+result=0
+python -m lens.bounded_log --path "$root/results/gateway_$job.log" -- \
+    python -u "$root/scripts/run_demo_gateway.py" --root "$root" --job-id "$job" \
+    --endpoint "$endpoint" --nodes "${LENS_DEMO_NODES:-2}" --max-seconds "$(( ${LENS_DEMO_SECONDS:-140} + 100 ))" \
     --with-training-progress \
-    --schema-version "${LENS_DEMO_SCHEMA:-telemetry-v2}"
+    --rolling-spool \
+    --schema-version "${LENS_DEMO_SCHEMA:-telemetry-v2}" || result=$?
+tail -n 1 "$root/results/gateway_$job.log"
+exit "$result"

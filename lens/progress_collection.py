@@ -10,10 +10,12 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
-from lens.contracts import TrainingProgressBatch, parse_batch, parse_json_object
+from lens.contracts import TrainingProgressBatch, parse_json_object
 from lens.contracts.telemetry import CompletedStep
 from lens.publisher import exclusive_state
-from lens.replay import read_bounded, write_batch
+from lens.recording import recording_paths
+from lens.replay import read_bounded
+from lens.spool import Outbox
 
 
 def _hash(value):
@@ -66,6 +68,7 @@ class ProgressProducer:
             self.close()
             raise ValueError("Progress state belongs to different run/session/rank settings")
         self.session = saved["session"]
+        self.outbox = Outbox(self.connection, self.output, "events")
 
     def close(self):
         self.connection.close()
@@ -76,7 +79,7 @@ class ProgressProducer:
         saved = self.connection.execute("SELECT * FROM cursors WHERE path=?", (name,)).fetchone()
         pages = self.connection.execute("PRAGMA page_count").fetchone()[0]
         page_size = self.connection.execute("PRAGMA page_size").fetchone()[0]
-        if pages * page_size * 2 > 256 * 1024 * 1024:
+        if not self.outbox.retention_enabled and pages * page_size * 2 > 256 * 1024 * 1024:
             raise ValueError("Progress demo spool budget reached; retain raw inputs")
         count = 0
         with path.open("rb") as handle, self.connection:
@@ -122,8 +125,8 @@ class ProgressProducer:
                 if previous and previous["payload"] != payload:
                     raise ValueError("Conflicting completed step identity")
                 self.connection.execute(
-                    "INSERT OR IGNORE INTO events(id,completed_at,payload) VALUES (?,?,?)",
-                    (event.event_id, event.completed_at, payload),
+                    "INSERT OR IGNORE INTO events(id,completed_at,payload,queued_at) VALUES (?,?,?,?)",
+                    (event.event_id, event.completed_at, payload, time.time()),
                 )
                 count += 1
             offset = handle.tell()
@@ -152,9 +155,7 @@ class ProgressProducer:
                     break
                 start = math.floor(rows[0]["completed_at"] / 5) * 5
                 rows = [row for row in rows if row["completed_at"] < start + 5]
-                sequence = self.connection.execute(
-                    "SELECT coalesce(max(sequence),0)+1 FROM outbox"
-                ).fetchone()[0]
+                sequence = self.outbox.next_sequence()
                 remaining = self.connection.execute(
                     "SELECT count(*) FROM events WHERE batched=0"
                 ).fetchone()[0]
@@ -170,16 +171,13 @@ class ProgressProducer:
                     final=final and remaining == len(rows),
                     events=[json.loads(row["payload"]) for row in rows],
                 )
-                self.connection.execute(
-                    "INSERT INTO outbox VALUES (?,?)", (sequence, batch.model_dump_json())
-                )
+                self.outbox.append(batch)
                 self.connection.executemany(
                     "UPDATE events SET batched=1 WHERE id=?", [(row["id"],) for row in rows]
                 )
                 count += 1
         # Reconcile the durable outbox even if a previous process died before file publication.
-        for row in self.connection.execute("SELECT payload FROM outbox ORDER BY sequence"):
-            write_batch(parse_batch(row["payload"].encode()), self.output)
+        self.outbox.reconcile()
         return count
 
 
@@ -205,7 +203,7 @@ def main(argv=None):
         try:
             while True:
                 rows = 0
-                paths = sorted(args.run_dir.glob("steps_*.jsonl"))
+                paths = recording_paths(args.run_dir, "steps_*.jsonl", rolling=False)
                 if len(paths) > 256:
                     raise ValueError("Too many step source files")
                 for path in paths:

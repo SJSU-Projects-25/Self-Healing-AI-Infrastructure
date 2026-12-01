@@ -22,6 +22,8 @@ Counter Groups:
 
 import argparse
 import csv
+import io
+import math
 import os
 import signal
 import socket
@@ -29,6 +31,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from uuid import uuid4
 
 # ── Graceful shutdown ────────────────────────────────────────────────────────
 _shutdown = False
@@ -234,12 +237,20 @@ def build_fieldnames():
 
 FIELDNAMES = build_fieldnames()
 
-def open_csv(output_dir: str, node_id: str, job_id: str):
+def open_csv(output_dir: str, node_id: str, job_id: str, *, rolling=False):
     Path(output_dir).mkdir(parents=True, exist_ok=True)
     fname = Path(output_dir) / f"telemetry_{node_id}_{job_id}.csv"
-    f = open(fname, "w", newline="")
-    writer = csv.DictWriter(f, fieldnames=FIELDNAMES, extrasaction='ignore')
-    writer.writeheader()
+    fields = FIELDNAMES + (["collector_session_id", "sample_sequence"] if rolling else [])
+    if rolling:
+        from lens.recording import SegmentedRecording
+        header = io.StringIO(newline="")
+        csv.DictWriter(header, fieldnames=fields).writeheader()
+        f = SegmentedRecording(fname, header=header.getvalue())
+    else:
+        f = open(fname, "w", newline="")
+    writer = csv.DictWriter(f, fieldnames=fields, extrasaction='ignore')
+    if not rolling:
+        writer.writeheader()
     print(f"[INFO] Writing telemetry to {fname}", file=sys.stderr)
     return f, writer
 
@@ -274,12 +285,14 @@ def run_poller(args):
             print("[WARN] hw_counters directory not found — RDMA counters will be null",
                   file=sys.stderr)
 
-    f, writer = open_csv(args.output_dir, node_id, job_id)
+    rolling = args.rolling_recordings
+    f, writer = open_csv(args.output_dir, node_id, job_id, rolling=rolling)
+    session, sequence = "poller-" + str(uuid4()), 0
 
     prev_ib   = {}
     prev_time = None
     start_time = time.monotonic()
-    deadline   = start_time + args.duration
+    deadline   = start_time + args.duration if args.duration else float("inf")
 
     print(
         f"[INFO] Poller v2 started on {node_id} | "
@@ -350,6 +363,9 @@ def run_poller(args):
                 for name in DELTA_COUNTERS:
                     row[f"ib_{name}_delta"] = ib_delta.get(name)
 
+                if rolling:
+                    row.update(collector_session_id=session, sample_sequence=sequence)
+                    sequence += 1
                 writer.writerow(row)
 
             f.flush()
@@ -370,10 +386,19 @@ def parse_args():
     p = argparse.ArgumentParser(description="LENS telemetry poller v2")
     p.add_argument("--output-dir",  default="./results")
     p.add_argument("--interval",    type=float, default=0.5)
-    p.add_argument("--duration",    type=float, default=1700)
+    p.add_argument("--duration", type=float, default=1700,
+                   help="Maximum seconds; zero runs until SIGINT/SIGTERM")
     p.add_argument("--ib-device",   default="mlx4_0")
     p.add_argument("--ib-port",     type=int,   default=1)
-    return p.parse_args()
+    p.add_argument("--rolling-recordings", action="store_true",
+                   default=os.environ.get("LENS_ROLLING_RECORDINGS") == "1",
+                   help="Use bounded raw segments; requires a draining rolling gateway")
+    args = p.parse_args()
+    if not math.isfinite(args.duration) or args.duration < 0:
+        p.error("duration must be finite and nonnegative")
+    if not math.isfinite(args.interval) or args.interval <= 0:
+        p.error("interval must be finite and positive")
+    return args
 
 if __name__ == "__main__":
     run_poller(parse_args())

@@ -11,6 +11,8 @@ from lens.collection import BatchProducer
 from lens.contracts import parse_batch
 from lens.progress_collection import ProgressProducer
 from lens.publisher import DeliveryError, Publisher, exclusive_state
+from lens.recording import recording_paths, retire_segments
+from lens.spool import RollingSpool
 
 
 def main():
@@ -20,21 +22,32 @@ def main():
     parser.add_argument("--nodes", type=int, default=2)
     parser.add_argument("--endpoint", required=True)
     parser.add_argument("--max-seconds", type=int, default=240)
+    parser.add_argument(
+        "--state-dir", type=Path, help="Private state on approved local disk, not NFS"
+    )
+    parser.add_argument(
+        "--rolling-spool", action="store_true", help="Expire live outbound data after one hour"
+    )
     parser.add_argument("--with-training-progress", action="store_true")
     parser.add_argument(
         "--schema-version", choices=("telemetry-v1", "telemetry-v2"), default="telemetry-v1"
     )
     args = parser.parse_args()
-    if not args.job_id.isdecimal() or not 1 <= args.nodes <= 3 or not 30 <= args.max_seconds <= 600:
-        parser.error("Use a numeric job ID, 1–3 nodes, and a 30–600 second lifetime")
+    if not args.job_id.isdecimal() or not 1 <= args.nodes <= 3 or args.max_seconds < 0:
+        parser.error("Use a numeric job ID, 1–3 nodes, and a nonnegative lifetime")
+    if args.max_seconds == 0 and not (args.rolling_spool and args.state_dir):
+        parser.error("Running until allocation completion requires --rolling-spool and --state-dir")
     os.umask(0o077)
     run = args.root / "results" / args.job_id
-    output = run / "batches"
-    state = Path("/tmp") / f"lens-demo-{os.getuid()}-{args.job_id}"
+    state = args.state_dir or Path("/tmp") / f"lens-demo-{os.getuid()}-{args.job_id}"
     state.mkdir(mode=0o700, exist_ok=True)
     if state.is_symlink() or state.stat().st_uid != os.getuid() or state.stat().st_mode & 0o077:
         raise ValueError("Demo state directory must be private and owned by this user")
-    deadline = time.monotonic() + args.max_seconds
+    output = state / "outgoing" / "telemetry" if args.rolling_spool else run / "batches"
+    progress_output = (
+        state / "outgoing" / "progress" if args.rolling_spool else run / "progress_batches"
+    )
+    deadline = time.monotonic() + args.max_seconds if args.max_seconds else float("inf")
     while time.monotonic() < deadline:
         source_files = sorted(run.glob("source_*"))
         if len(source_files) == args.nodes:
@@ -66,7 +79,7 @@ def main():
         if args.with_training_progress:
             progress = ProgressProducer(
                 state / "progress.db",
-                run / "progress_batches",
+                progress_output,
                 cluster_id="sjsu",
                 run_id="hpc-demo-" + args.job_id,
                 job_id=args.job_id,
@@ -79,32 +92,59 @@ def main():
                     for path in source_files
                 ],
             )
+        producers = [producer, progress] if progress else [producer]
+        rolling = RollingSpool(producers, publisher) if args.rolling_spool else None
+        retry_at, retry_delay = 0.0, 1.0
         try:
             while time.monotonic() < deadline:
+                if rolling:
+                    rolling.maintain()
                 done = len(list(run.glob("COMPLETE_*"))) == args.nodes
-                rows = 0
-                for path in sorted(run.glob("telemetry_*.csv")):
-                    while True:
-                        count = producer.read_file(path)
-                        rows += count
-                        if count < 200 or not done:
-                            break
-                producer.produce(final=done)
+                caught_up = True
+                for path in recording_paths(run, "telemetry_*.csv", rolling=bool(rolling)):
+                    count = producer.read_file(path, final=done)
+                    caught_up &= count < 200
+                    if rolling:
+                        rolling.maintain()
+                producer.produce(final=done and caught_up)
                 if progress:
-                    for path in sorted(run.glob("steps_*.jsonl")):
-                        while True:
-                            count = progress.read_file(path, final=done)
-                            if count < 500 or not done:
-                                break
-                    progress.produce(final=done)
+                    for path in recording_paths(run, "steps_*.jsonl", rolling=bool(rolling)):
+                        count = progress.read_file(path, final=done)
+                        caught_up &= count < 500
+                        if rolling:
+                            rolling.maintain()
+                    progress.produce(final=done and caught_up)
                 pending = False
-                paths = sorted(output.glob("batch_*.json")) + sorted(
-                    (run / "progress_batches").glob("batch_*.json")
-                )
-                for path in paths:
-                    batch = parse_batch(path.read_bytes())
+                entries = []
+                for index, source in enumerate(producers):
+                    limit = " LIMIT 16" if rolling else ""
+                    entries.extend(
+                        (row["oldest"], index, row["sequence"])
+                        for row in source.connection.execute(
+                            "SELECT oldest,sequence FROM outbox ORDER BY oldest,sequence" + limit
+                        )
+                    )
+                entries.sort()
+                if rolling:
+                    entries = entries[:16]
+                for _, index, sequence in entries:
+                    if time.monotonic() < retry_at:
+                        pending = True
+                        break
+                    source = producers[index]
+                    if rolling:
+                        rolling.maintain()
+                    row = source.connection.execute(
+                        "SELECT payload FROM outbox WHERE sequence=?", (sequence,)
+                    ).fetchone()
+                    if row is None:
+                        continue
+                    batch = parse_batch(row[0].encode())
                     try:
-                        status = publisher.deliver(batch)
+                        status = (
+                            rolling.deliver(source, batch) if rolling else publisher.deliver(batch)
+                        )
+                        retry_delay = 1.0
                         if status != "already_acknowledged":
                             print(
                                 json.dumps(
@@ -122,12 +162,24 @@ def main():
                                 flush=True,
                             )
                     except DeliveryError as error:
-                        if not error.retryable:
+                        if not error.retryable and not rolling:
                             raise
                         print(str(error), file=sys.stderr, flush=True)
                         pending = True
+                        retry_at = time.monotonic() + retry_delay
+                        retry_delay = min(60.0, retry_delay * 2)
                         break
-                if done and not pending:
+                if rolling:
+                    for source in producers:
+                        retire_segments(source, run, final=done and caught_up)
+                    status = rolling.maintain()
+                    temporary = state / ".spool-status.tmp"
+                    temporary.write_text(json.dumps(status) + "\n")
+                    os.replace(temporary, state / "spool-status.json")
+                    pending = any(
+                        stream["pending_batches"] for stream in status["streams"].values()
+                    )
+                if done and caught_up and not pending:
                     failures = [
                         path.name
                         for path in run.glob("exit_code_*")
@@ -141,11 +193,21 @@ def main():
                                 "sources": nodes,
                                 "workload_failures": failures,
                                 "state": str(state),
+                                "spool": rolling.status() if rolling else None,
                             }
                         ),
                         flush=True,
                     )
-                    return 1 if failures else 0
+                    if failures:
+                        return 1
+                    if rolling and any(
+                        values["records"]
+                        for stream in rolling.status()["streams"].values()
+                        for reason, values in stream["statistics"].items()
+                        if reason != "acknowledged"
+                    ):
+                        return 75
+                    return 0
                 time.sleep(1)
         finally:
             publisher.close()

@@ -19,7 +19,8 @@ from pydantic import TypeAdapter
 from lens.contracts import TelemetryBatch, TelemetryBatchV2, parse_batch
 from lens.contracts.telemetry import METRICS, Identifier, Source, TelemetrySample, TelemetrySampleV2
 from lens.publisher import exclusive_state
-from lens.replay import write_batch
+from lens.recording import recording_paths
+from lens.spool import Outbox
 
 
 def digest(value):
@@ -29,6 +30,9 @@ def digest(value):
 def convert_row(row, *, session, sequence, job_id, include_context=False):
     if row.get("job_id") != job_id:
         raise ValueError("CSV job_id differs from the configured job")
+    if "collector_session_id" in row or "sample_sequence" in row:
+        session = TypeAdapter(Identifier).validate_python(row["collector_session_id"])
+        sequence = int(row["sample_sequence"])
     timestamp = float(row["timestamp"])
     node = TypeAdapter(Identifier).validate_python(row["node_id"])
     gpu = int(row["gpu_index"])
@@ -135,7 +139,6 @@ class BatchProducer:
         if schema_version not in ("telemetry-v1", "telemetry-v2"):
             raise ValueError("Unsupported telemetry schema")
         self.schema_version = schema_version
-        self._verified_outputs = {}
         self.config = {
             "cluster_id": cluster_id,
             "run_id": run_id,
@@ -172,11 +175,12 @@ class BatchProducer:
             self.connection.close()
             raise ValueError("State belongs to different run/source settings; use a new state file")
         self.session = saved["session"]
+        self.outbox = Outbox(self.connection, self.output, "samples")
 
     def close(self):
         self.connection.close()
 
-    def read_file(self, path: Path, *, max_rows=200):
+    def read_file(self, path: Path, *, max_rows=200, final=False):
         name = str(path.resolve())
         saved = self.connection.execute("SELECT * FROM files WHERE name=?", (name,)).fetchone()
         with path.open("rb") as handle, self.connection:
@@ -215,6 +219,8 @@ class BatchProducer:
                 if len(line) > 65_536:
                     raise ValueError("CSV record exceeds size limit")
                 if not line.endswith(b"\n"):
+                    if line and final:
+                        raise ValueError("Stopped CSV writer left an incomplete record")
                     handle.seek(offset)
                     break
                 values = next(csv.reader([line.decode("utf-8").strip()]))
@@ -244,8 +250,8 @@ class BatchProducer:
                 if previous is not None and previous["payload"] != payload:
                     raise ValueError("Repeated source observation has conflicting contents")
                 self.connection.execute(
-                    "INSERT OR IGNORE INTO samples(id,timestamp,payload) VALUES (?,?,?)",
-                    (sample["sample_id"], sample["timestamp"], payload),
+                    "INSERT OR IGNORE INTO samples(id,timestamp,payload,queued_at) VALUES (?,?,?,?)",
+                    (sample["sample_id"], sample["timestamp"], payload, time.time()),
                 )
                 sequence += 1
                 count += 1
@@ -285,9 +291,7 @@ class BatchProducer:
                     break
                 start = math.floor(rows[0]["timestamp"] / width) * width
                 rows = [row for row in rows if row["timestamp"] < start + width]
-                sequence = self.connection.execute(
-                    "SELECT coalesce(max(sequence),0)+1 FROM outbox"
-                ).fetchone()[0]
+                sequence = self.outbox.next_sequence()
                 samples = [json.loads(row["payload"]) for row in rows]
                 present = {(s["node_id"], s["gpu_index"]) for s in samples}
                 batch_type = (
@@ -320,9 +324,7 @@ class BatchProducer:
                         "samples": samples,
                     }
                 )
-                self.connection.execute(
-                    "INSERT INTO outbox VALUES (?,?)", (sequence, batch.model_dump_json())
-                )
+                self.outbox.append(batch)
                 self.connection.executemany(
                     "UPDATE samples SET batched=1 WHERE id=?", [(r["id"],) for r in rows]
                 )
@@ -333,31 +335,14 @@ class BatchProducer:
                 ).fetchone()
                 batch = parse_batch(last["payload"].encode()).model_copy(update={"final": True})
                 self.connection.execute(
-                    "UPDATE outbox SET payload=? WHERE sequence=?",
-                    (batch.model_dump_json(), last["sequence"]),
+                    "UPDATE outbox SET payload=?,bytes=? WHERE sequence=?",
+                    (batch.model_dump_json(), self.outbox.metadata(batch)[3], last["sequence"]),
                 )
         self.reconcile()
         return count
 
     def reconcile(self):
-        self.output.mkdir(parents=True, exist_ok=True)
-        for row in self.connection.execute("SELECT * FROM outbox ORDER BY sequence"):
-            path = self.output / f"batch_{row['sequence']:06d}.json"
-            stat = path.stat() if path.exists() else None
-            signature = (stat.st_ino, stat.st_size, stat.st_mtime_ns) if stat else None
-            if signature is None or self._verified_outputs.get(row["sequence"]) != signature:
-                write_batch(parse_batch(row["payload"].encode()), self.output)
-                stat = path.stat()
-                self._verified_outputs[row["sequence"]] = (
-                    stat.st_ino,
-                    stat.st_size,
-                    stat.st_mtime_ns,
-                )
-        descriptor = os.open(self.output, os.O_RDONLY)
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
+        self.outbox.reconcile()
 
 
 def main(argv=None):
@@ -421,13 +406,13 @@ def main(argv=None):
                     raise ValueError(
                         "Demo state/spool budget reached; retain inputs and archive this run"
                     )
-                files = sorted(args.run_dir.glob("telemetry_*.csv"))
+                files = recording_paths(args.run_dir, "telemetry_*.csv", rolling=False)
                 if len(files) > 256:
                     raise ValueError("Too many input files")
                 total = 0
                 for path in files:
                     while True:
-                        read = producer.read_file(path)
+                        read = producer.read_file(path, final=args.once)
                         total += read
                         if not args.once or read < 200:
                             break

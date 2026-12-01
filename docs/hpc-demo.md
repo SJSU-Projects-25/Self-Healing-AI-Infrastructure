@@ -16,6 +16,32 @@ On November 30, `origin/add-label-data-dashboard` was an ancestor of `origin/mai
 
 ## Start local services and the tunnel
 
+### Private SSH forwarding (verified on the replacement Mac)
+
+With the API running locally and an authenticated HPC SSH connection, keep a
+loopback-only reverse forward open from the Mac:
+
+```bash
+ssh -N -F /path/to/private/ssh_config \
+  -R 127.0.0.1:18000:127.0.0.1:8000 sjsu-hpc
+```
+
+If using an existing SSH master, `ssh -F /path/to/private/ssh_config -O forward
+-R 127.0.0.1:18000:127.0.0.1:8000 sjsu-hpc` adds the forward. On HPC, use
+`http://127.0.0.1:18000/api/v1/batches` as the publisher endpoint and verify
+`http://127.0.0.1:18000/health/ready`. The loopback HTTP connection travels
+through authenticated, encrypted SSH to the Mac. Publisher authentication is
+still required. This exposes no public API or UI and works through the SJSU
+VPN VM/jump host. SSH forwarding must be permitted by the site; losing the
+SSH connection makes delivery unavailable until it is restored.
+
+The replacement Mac uses OpenConnect 9.21 in an Ubuntu VM with Student-SSO,
+browser/Duo login and systemd-resolved integration. Its private SSH configuration,
+VPN reconnect instructions, deployment root and credential IDs are under ignored
+`secrets/`; passwords and browser cookies are not stored in the runbook.
+
+### Optional public demo tunnel
+
 Follow [monitoring setup](monitoring.md) for database secrets and the separate publisher/reader credentials. Start Docker and run:
 
 ```bash
@@ -41,7 +67,7 @@ Do not use `--remove-orphans` in another Compose command while relying on the tu
 
 Use your own private demo directory, referred to as `$DEMO_ROOT` below. Upload these source files, preserving their relative paths:
 
-- `lens/__init__.py`, `lens/contracts/`, `lens/replay.py`, `lens/collection.py`, `lens/progress_collection.py`, `lens/publisher.py`;
+- `lens/__init__.py`, `lens/contracts/`, `lens/replay.py`, `lens/collection.py`, `lens/progress_collection.py`, `lens/publisher.py`, `lens/spool.py`;
 - `src/telemetry_poller.py`, `src/ddp_workload.py`, and `src/training_progress.py`;
 - `scripts/start_hpc_demo.sh`, `scripts/submit_hpc_demo.sh`, `scripts/run_hpc_demo_node.sh`, `scripts/run_demo_gateway.py`.
 
@@ -90,7 +116,166 @@ Run these on the laptop with a private publisher credential scoped to the suppli
 
 `python -m lens.publisher` / `lens-publish` reads completed files, POSTs their validated content, verifies the durable receipt's full identity/hash/status, and only then commits its local acknowledgement ledger. A lost reply can safely cause a duplicate POST. Authentication/conflict errors stop delivery; network/429/server errors retain inputs and retry with capped backoff. No input file is deleted. A local process lock prevents two publishers sharing one ledger. The ledger is scoped to the endpoint, so a changed tunnel URL resends safely and relies on server deduplication. Failed files are retained for inspection; automatic quarantine, fair scheduling across runs, archive retention, and production disk management remain package 8 work.
 
+### One-hour rolling outbound buffer
+
+`start_hpc_demo.sh` now selects `--rolling-spool` on the combined gateway.
+Standalone batch/publish commands keep their archival behavior. Rolling mode
+owns its `outgoing/telemetry` and `outgoing/progress` subdirectories beside the
+local SQLite journals. It refuses replay producers or output directories outside
+that state directory. Historical source CSVs/JSONL, existing archives and server
+data remain intact. New opt-in managed raw segments have the separate retirement
+policy below.
+
+The rolling gateway retains unsent observations for at most one hour at each
+maintenance pass, with a combined 256 MiB retained state/payload budget. Age
+checks use measurement time and local queue time, so an old backlog or a future
+source clock cannot retain data indefinitely. It expires whole immutable batches;
+a five-second batch crossing the cutoff can lose a few newer observations too.
+At capacity it drops oldest pending data and keeps collecting. Allow disk headroom
+for a bounded read, one HTTP operation and SQLite's transient journal overhead.
+
+After a matching durable receipt, it commits outbox retirement before unlinking
+and syncing the payload directory. Retirement tombstones finish cleanup after a
+crash; the next producer sequence and source cursors are retained. Journaled
+samples/events and retired acknowledgement entries are removed too, and SQLite
+reclaims their pages. A lost HTTP reply retries the same identity; no receipt
+means no acknowledgement cleanup. A changed or symlinked retired file is retained
+as an error rather than deleting unrelated content.
+
+`spool-status.json` in the state directory reports pending batches, retained
+bytes, acknowledged counts and age/capacity drop counts and timestamp bounds.
+Those bounds summarize loss across the run; they do not claim one continuous
+gap. Counters survive restarts. A completed run with expired/dropped data returns
+75. Backend/authentication failures back off up to 60 seconds while collection
+and expiry continue. Malformed payload quarantine and multi-run scheduling are
+still pending. The API/worker's existing gap and warmup rules withhold health
+when retained evidence is insufficient.
+
+For an allocation longer than the short demo, an approved execution location
+can run the gateway until all source completion markers arrive and the buffer
+is delivered or expires:
+
+```bash
+python scripts/run_demo_gateway.py --root "$DEMO_ROOT" --job-id "$JOB_ID" \
+  --endpoint http://127.0.0.1:18000/api/v1/batches --nodes 2 \
+  --schema-version telemetry-v2 --with-training-progress --rolling-spool \
+  --state-dir "$APPROVED_LOCAL_STATE/lens-$JOB_ID" --max-seconds 0
+```
+
+The supplied demo defaults to a three-minute allocation and 140 seconds of collection.
+`LENS_DEMO_SECONDS=3600 bash scripts/start_hpc_demo.sh` requests a 61-minute
+allocation for a one-hour collection target, with bounded synthetic training
+inside that interval. The wrapper accepts 60–86400 seconds and retains the
+existing two-node/P100 defaults; it does not create recurring jobs.
+The standard `src/run_node.sh` now uses poller `--duration 0` to collect for its
+workload's lifetime, cleans up both child processes, and preserves failure/signal
+exit status. The poller's existing finite default remains unchanged; zero is an
+explicit signal-driven mode. Worker collection remains allocation-scoped.
+
+An unlimited gateway lifetime requires the explicit rolling flag and a private
+local state path. Do not put active SQLite on NFS. Site approval for a persistent
+login-node process is still required. Raw recordings have a separate opt-in
+segment policy below; old archival modes remain append-only and unbounded.
+Approved storage and multi-day validation remain necessary.
+Always-on collection outside allocations needs administrator-supported services.
+
 Legacy `health-v1` batches can be forwarded with explicit cluster/job/GPU flags only after their writer stops (`--once`). They retain replay mode and historical alignment warnings. Watching Madhu's non-atomic legacy JSON outputs directly is deliberately unsupported. Use the new batcher for live delivery.
+
+### Managed raw recordings and child logs
+
+New demo submissions enable `LENS_ROLLING_RECORDINGS=1`. The poller also accepts
+`--rolling-recordings`; custom workloads can pass `rolling=True` to
+`ProgressRecorder`. The default standalone poller/recorder behavior is unchanged.
+Use a fresh run/output directory and the current source package (`lens/` plus
+`src/` on `PYTHONPATH`); managed mode refuses to overwrite an existing stream.
+Archival batcher CLIs and gateways without rolling mode reject managed segment
+directories rather than silently omit their data.
+`LENS_ROLLING_RECORDINGS=0` keeps source archives for a future demo instead.
+
+Each managed stream writes numbered CSV/JSONL files in its own
+`<original-filename>.segments/` directory. A segment closes at 4 MiB or after
+60 seconds when another record arrives. The writer retains at most 16 segments
+(**64 MiB per stream**, plus small status/seal metadata); a fully disconnected
+gateway can hit the segment-count limit in about 16 minutes even below the byte
+ceiling. This is separate from a backend outage: while the gateway is running it
+continues journaling/removing raw segments even if delivery is unavailable.
+A 64 MiB filesystem free-space reserve is checked before writing, at most once
+per second. OS quota/write errors also stop collection. The node wrapper stops
+training if collection fails; it preserves nonzero child exit status.
+
+A synced, atomically published seal makes a segment eligible for retirement.
+The rolling gateway unlinks it only after a committed cursor covers every byte;
+its observations remain in the local durable outbox until receipt or explicit
+outbound expiry. It then forgets that file cursor to bound metadata. After source
+completion, fully consumed final segments can also be removed if a terminated
+writer could not seal them. Partial trailing records remain errors with their
+source retained. Interrupted cleanup resumes from the committed cursor. CSV rows
+carry a writer session and monotonic sample sequence so changing segments does
+not reset model continuity; training event/session/rank identities stay unchanged.
+Symlinked managed inputs/seals are rejected. Existing research files are excluded.
+
+`status.json` per writer records cumulative segment/record/byte counts and errors.
+It is refreshed at segment boundaries and orderly close, so counts can lag a
+currently active or abruptly terminated writer; it is not a per-record receipt.
+If the gateway cannot keep up, raw quota/free-space failure stops the job instead
+of silently discarding unread raw data. This is deliberately different from the
+outbound retry buffer, which may drop its oldest unsent measurements visibly.
+
+Poller, training and gateway stdout/stderr use `lens.bounded_log`: three files
+of at most 1 MiB each per child (current plus two backups), with a free-space
+reserve. Old log text rolls off; log-write failure stops the child. Signals reach
+the owned process group and failure codes propagate. The submission/Slurm log
+contains only bounded wrapper notices and diagnostics; Slurm/site-generated text,
+server storage, accumulating completed run directories and historical archives
+are outside this policy. Reuse requires explicit archival/cleanup of old runs;
+there is no automatic deletion of prior experiments. `src/run_node.sh` enables
+the same child-log bounds when `LENS_ROLLING_RECORDINGS=1` is set.
+
+The demo poller's bounded log includes `/usr/bin/time -v` CPU/RSS statistics.
+Together with observed polling intervals these measure collector resource use;
+they do not establish causal training slowdown without paired control runs.
+
+## Longer allocations and cron feasibility
+
+Inspected December 1, 2026 using account-scoped Slurm queries and non-submitting
+`sbatch --test-only` validation. Current GPU partition limits are:
+
+| Partition | Maximum requested wall time | Validation |
+| --- | --- | --- |
+| `gpuqs` | 2 days + 1 hour | One-P100 request accepted by `--test-only` |
+| `gpuqm` | 7 days + 1 hour | One-P100 request accepted by `--test-only` |
+| `gpuql` | 14 days + 1 hour | One-P100 request accepted by `--test-only` |
+
+These are scheduler ceilings, not guaranteed start times, uninterrupted service,
+or approval to hold idle GPUs for monitoring. The partition QoS `gpu2nodes`
+limits per-user nodes to two. Slurm has QoS preemption/requeue configured; jobs
+can be interrupted. Requeue eligibility does not extend an exhausted time limit
+or make current workload/progress state automatically restart-safe. No long
+allocation, recurring submission or automatic requeue loop was installed.
+
+The login host has `crontab` and an active `crond`; this user had no crontab.
+No cron entry was added. A scheduled submission still queues, obeys wall-time and
+resource limits, may overlap an existing run, and cannot grant GPU access outside
+an allocation. Login-host cron/persistent service policy has not been established.
+Attach a continuous collector to real training allocations; obtain site approval
+for an always-on gateway/node service. Use longer queue requests only for an
+appropriate authorized workload, using managed recordings and approved storage.
+
+Real bounded test `178147` used one P100 on g2 for 75 seconds, with a hard
+two-minute allocation limit and poller `--duration 0`. The submission SSH command
+exited before subsequent checks showed increasing CSV counts. Explicit SIGTERM
+stopped the poller cleanly; Slurm completed 0:0 and no jobs remained queued or
+running for this account. All 150 CSV records match stored API sample counts;
+16 batches completed with zero pending/processing/failed work. No loss counters
+were recorded, retained outbound state was 72 KiB, and both closed SQLite
+journals pass integrity checks. No training workload was run; all model outputs
+are correctly unavailable without completed-step evidence. This verifies
+terminal-independent collection inside an allocation, not multi-day reliability,
+preemption recovery, cron execution or continuous all-node monitoring.
+
+Private scheduler evidence and bounded experiment artifacts are under ignored
+`spool/hpc-lifetime-experiment/`. Current observed configuration takes precedence
+over older login-banner queue summaries; recheck before another deployment.
 
 ## Completed-step recording
 
@@ -114,6 +299,48 @@ uv run --locked lens-publish --input spool/progress/batches \
 SQLite state belongs on local disk; keep the raw files and closed outbox for recovery. The incremental reader waits for newlines, rejects changed/truncated sources and mismatched jobs/sessions/placements, and checks a 256 MiB demo state budget. Finalization rejects an incomplete trailing record rather than acknowledging it as a completed step. Keep publisher output directories separate for poller and progress producers. A killed writer may omit the interrupted step; counts describe recorded completions, not proof of complete workload coverage.
 
 ## Validation and current limitations
+
+December 1 managed-recording verification: the final suite passes **210 tests**
+against disposable PostgreSQL; Mac native tests pass **155** with 55 PostgreSQL
+cases explicitly skipped. Lint, formatting, shell syntax and diff checks passed.
+Short job `178148` completed 0:0 on g2/g4, delivered 558 samples/1,740 steps,
+removed fully consumed raw segments, retained 128 KiB outbound state, and had no
+pending/failed batches or drops. Its private automated audit verifies contiguous
+sample sequences 0–278 on each node and step sequences 1–870 per rank, with
+matching API/outbox counts, SQLite integrity and a readable post-run database
+backup. Evidence is in `spool/hpc-segment-trial/audit-178148/`.
+
+One-hour job `178150` is currently validating the same managed data path, with
+2 P100s and a hard 61-minute allocation limit. A two-minute reverse-SSH delivery
+route interruption built a backlog while collection continued, then recovered
+to zero pending batches with no observed drops. This is an endpoint-unreachable
+drill, not a database outage. The automatic final auditor is waiting; its result
+will be `spool/hpc-segment-trial/audit-178150/report.json`. Require `passed: true`
+before claiming full-hour validation. The watcher/checkpoints and pinned source
+manifests are in that parent directory. Current development includes a later
+standalone-CLI guard; it does not change the trial's enabled rolling path.
+Multi-day endurance, preemption recovery, off-host restore and causal training
+slowdown remain unverified. No permanent service or recurring job was installed.
+
+
+Latest November 30 rolling-spool validation: Slurm job `177516` completed with
+exit 0 on g4/g5 and released both GPUs. Raw CSVs contain 279 + 280 measurements;
+step files contain 613 events per rank. API storage matches all **559 samples
+and 1,226 steps**, across 51 completed batches, with no failed/pending work.
+Model eligibility reports 106 healthy predictions, 120 warming-up and 333
+unavailable; successful delivery is not proof that every sample supports health
+inference. The outbound spool has zero pending/retired payloads or journaled
+records, zero drops, and 128 KiB retained cursor/counter state. All three closed
+SQLite databases pass integrity checks. Private recovery evidence is saved in
+`secrets/hpc-recovery/2026-11-30/177516/`; deployment/smoke logs are in
+`spool/hpc-deployments/`. The collector is no longer running. This test used the
+private SSH route above, not public ingress.
+
+Current full PostgreSQL suite: **194 passed**; native suite: 140 passed with
+54 database tests skipped without its disposable URL. Lint/format, shell syntax,
+image rebuild and authenticated API/console readiness passed. Browser tests were
+not repeated for this change. The older validation paragraphs below describe
+previous checkpoints and do not override these results.
 
 Completed-step validation: Slurm job `177015` used the updated private directory `~/lens_demo_progress_20261130_1`, completed successfully in 2 minutes 21 seconds on `g2.hpc.coe` and `g4.hpc.coe`, and released its allocation. It delivered 558 poller samples and 1,852 distinct completed-step events (926/rank) through the existing approved HTTPS tunnel. Ten warmup events were excluded; no events were flagged for local clock discontinuity. Pooled steady P95 was 92.1 ms. The stored event-ID set exactly matches both raw JSONL files; archive, count summary and reconciliation are in ignored `spool/hpc-demo-177015/`. This validates collection/delivery and observed timings, not overhead, cross-host clock accuracy, a slowdown baseline or network root cause. No replacement for Madhu's missing canonical instrumented workload was introduced.
 

@@ -130,6 +130,7 @@ def train(args):
             session_id=args.training_session_id, rank=rank, world_size=world_size,
             device_index=local_rank, synchronize=lambda: torch.cuda.synchronize(device),
             warmup_steps=args.progress_warmup_steps,
+            rolling=args.rolling_recordings,
         )
 
     while epoch < args.epochs:
@@ -178,6 +179,8 @@ def parse_args():
     p.add_argument("--progress-dir", help="Opt in to synchronized per-rank step records")
     p.add_argument("--training-session-id", default=os.environ.get("LENS_TRAINING_SESSION_ID", ""))
     p.add_argument("--progress-warmup-steps", type=int, default=5)
+    p.add_argument("--rolling-recordings", action="store_true",
+                   default=os.environ.get("LENS_ROLLING_RECORDINGS") == "1")
     return p.parse_args()
 
 

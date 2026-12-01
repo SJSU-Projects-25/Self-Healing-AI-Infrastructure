@@ -57,7 +57,7 @@ def test_restart_waits_for_complete_csv_records_and_preserves_ids(tmp_path):
 
 
 def test_committed_outbox_recreates_unpublished_files_after_crash(tmp_path, monkeypatch):
-    import lens.collection as module
+    import lens.spool as module
 
     source = tmp_path / "telemetry_g8.csv"
     write_csv(source, [[100.5, "g8", "42", 0, 90, 1024]])
@@ -86,6 +86,19 @@ def test_truncation_and_rewritten_prefix_stop_without_reusing_cursor(tmp_path):
     write_csv(source, [[100.5, "g8", "42", 0, 98, 1024]])
     with pytest.raises(ValueError, match="prefix changed"):
         batcher.read_file(source)
+    batcher.close()
+
+
+def test_final_csv_partial_record_is_retained_as_error(tmp_path):
+    source = tmp_path / "telemetry_g8.csv"
+    write_csv(source, [[100.5, "g8", "42", 0, 90, 1024]])
+    with source.open("ab") as handle:
+        handle.write(b"101,g8,42,0,90")
+    batcher = producer(tmp_path)
+    with pytest.raises(ValueError, match="incomplete record"):
+        batcher.read_file(source, final=True)
+    assert source.exists()
+    assert batcher.connection.execute("SELECT count(*) FROM samples").fetchone()[0] == 0
     batcher.close()
 
 

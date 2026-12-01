@@ -9,7 +9,7 @@ from lens.progress_collection import ProgressProducer
 def test_progress_journal_waits_for_newline_and_recovers_outbox(
     tmp_path, progress_payload, monkeypatch
 ):
-    import lens.progress_collection as module
+    import lens.spool as module
 
     config = {
         key: progress_payload[key]

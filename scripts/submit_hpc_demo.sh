@@ -1,15 +1,22 @@
 #!/usr/bin/env bash
-# Submit from the uploaded demo root. Request only two GPUs for three minutes.
+# Submit a bounded, allocation-scoped training/collection experiment.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
+seconds="${LENS_DEMO_SECONDS:-140}"
+[[ "$seconds" =~ ^[0-9]+$ ]] && (( seconds >= 60 && seconds <= 86400 )) || {
+    echo "LENS_DEMO_SECONDS must be 60–86400" >&2; exit 2;
+}
+export LENS_DEMO_SECONDS="$seconds"
+export LENS_ROLLING_RECORDINGS="${LENS_ROLLING_RECORDINGS:-1}"
 mkdir -p "$root/results"
 sbatch --parsable --job-name=lens-http-demo --partition=gpuqs \
     --nodes="${LENS_DEMO_NODES:-2}" --ntasks-per-node=1 --gres="${LENS_DEMO_GRES:-gpu:p100:1}" \
-    --cpus-per-task=2 --mem=8G --time=00:03:00 \
+    --cpus-per-task=2 --mem=8G --time="$(( (seconds + 40 + 59) / 60 ))" \
     --output="$root/results/slurm_%j.log" \
     --export="ALL,LENS_DEMO_ROOT=$root" <<'SLURM'
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 root="$LENS_DEMO_ROOT"
 out="$root/results/$SLURM_JOB_ID"
 mkdir -p "$out"

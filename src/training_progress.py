@@ -12,7 +12,8 @@ from pathlib import Path
 
 class ProgressRecorder:
     def __init__(self, output_dir, *, job_id, session_id, rank, world_size,
-                 device_index, synchronize, timing_method="cuda-synchronized-wall-v1", warmup_steps=5):
+                 device_index, synchronize, timing_method="cuda-synchronized-wall-v1", warmup_steps=5,
+                 rolling=False):
         if not re.fullmatch(r"[\w.:-]{1,128}", session_id):
             raise ValueError("Supply a stable training session ID shared by all ranks")
         if not 0 <= rank < world_size <= 256 or warmup_steps < 0:
@@ -27,7 +28,11 @@ class ProgressRecorder:
         root.mkdir(parents=True, exist_ok=True)
         self.path = root / f"steps_{session_id}_rank_{rank}.jsonl"
         # Never append a restarted workload under already used step identities.
-        self.handle = self.path.open("x", buffering=1)
+        if rolling:
+            from lens.recording import SegmentedRecording
+            self.handle = SegmentedRecording(self.path)
+        else:
+            self.handle = self.path.open("x", buffering=1)
         atexit.register(self.close)
 
     @contextmanager

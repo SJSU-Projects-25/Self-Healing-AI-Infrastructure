@@ -2,9 +2,13 @@
 
 CMPE 295A/B Master's Project — San Jose State University
 
+Start here: [current project information and handoff](docs/project-info.md). It records the implemented system, setup on another machine, verification, limitations and next work, and must be updated after every feature.
+
 Implementation planning: [system design](docs/implementation-plan.md) and [implementation backlog](docs/implementation-backlog.md). The first release covers monitoring and alerting, with external inference and containerized application services; automatic remediation is deferred. Implementation began on November 30, 2026.
 
 Implementation includes the locked development environment, telemetry contract, legacy replay adapter, authenticated PostgreSQL ingestion/query APIs, and a Streamlit monitoring workspace. See [local development](docs/development.md), [local API setup](docs/ingestion.md), [monitoring setup](docs/monitoring.md), and [the ingestion contract](docs/contracts.md) for setup, checks, and current capabilities.
+
+The optional [inference worker](docs/ingestion.md#asynchronous-saved-model-inference) now processes the durable batch inbox using the saved three-class model, stores versioned probabilities and eligibility reasons, and exposes them in the React console. The console also shows per-source health timelines, sustained detection/recovery evidence and aligned chart bands. The serving bundle and live input adaptation are experimental; durable incidents, notification delivery and Label 2 demo controls follow separately.
 
 For the temporary GPU-cluster-to-laptop path without AWS, see the [HPC HTTPS demo](docs/hpc-demo.md).
 

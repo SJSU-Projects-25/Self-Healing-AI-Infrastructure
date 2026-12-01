@@ -36,7 +36,7 @@ The server defaults to `LENS_API_URL=http://127.0.0.1:8000` and `LENS_READER_TOK
 
 ## Upgrade an existing local stack
 
-The current head is `0004_training_progress`, which adds an independent completed-step projection and run progress counters after `0003_gpu_context` added nullable device context. Follow the same backup/build/migrate/restart sequence below before enabling updated producers. The [contract guide](contracts.md) describes compatibility and rollback. Device context and distinct completed steps appear in the React console; Streamlit continues using its v1-compatible poller measurement projection.
+The current head is `0005_inference_worker`, which adds leased batch processing, model registration and derived prediction storage after the device-context and completed-step migrations. Follow the same backup/build/migrate/restart sequence below before enabling updated services. The [contract guide](contracts.md) describes data compatibility; [inference setup](ingestion.md#asynchronous-saved-model-inference) covers worker startup and rollback. Device context, completed steps and saved-model results appear in the React console; Streamlit continues using its v1-compatible poller measurement projection.
 
 Migration `0002_telemetry_queries` creates the indexed sample projection and backfills all existing batch payloads. It also caches per-run/source counts and measurement timestamps. Stop ingestion for the migration: an older API version cannot maintain the new projection. Keep the existing secrets and volume.
 

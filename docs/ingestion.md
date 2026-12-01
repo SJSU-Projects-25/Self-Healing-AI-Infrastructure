@@ -133,3 +133,37 @@ docker compose -p lens-local-ingestion down
 ```
 
 The named application volume remains for the next startup. Do not remove it or the secret files as routine container cleanup. Cloud deployment, HTTPS, off-host backups, publisher retrying, and public exposure are separate implementation/review steps.
+
+## Asynchronous saved-model inference
+
+The optional `worker` profile consumes the existing PostgreSQL batch inbox outside HTTP requests. The API still acknowledges only committed ingestion; expensive feature/model work happens separately. This is a durable database work queue, not a separate broker shielding PostgreSQL from ingestion writes. Request limits, storage retention and sustained-load measurement remain necessary.
+
+For an existing local stack, retain its secrets and volume, take a private backup, build the new images, apply migration `0005_inference_worker`, then start the services:
+
+```bash
+export LOCAL_UID="$(id -u)" LOCAL_GID="$(id -g)"
+umask 077
+docker compose -p lens-local-ingestion exec -T postgres \
+  pg_dump -U lens -d lens > /private/tmp/lens-before-inference.sql
+docker compose -p lens-local-ingestion build api worker console
+docker compose -p lens-local-ingestion run --rm --no-deps migrate
+docker compose -p lens-local-ingestion --profile worker --profile console \
+  up -d --no-deps --wait api worker console
+docker compose -p lens-local-ingestion logs --tail 30 worker
+```
+
+The worker runs without root, publishes no port, uses the database secret at runtime, caps the container at one CPU/768 MiB, and restricts model/library threads. These are configured limits, not a measured throughput guarantee. It loads the trusted model once per process. For native development with the existing private database configuration: `uv run --locked --extra api --extra inference python -m lens.worker`. `--once` drains currently eligible work and exits; fresh batches have a three-second settling grace, and delayed retries may require another invocation.
+
+Workers lease a whole run for 60 seconds and claim its oldest unfinished batch. Each source group renews the lease. Another worker can process a different run, but cannot commit results using an expired/replaced token. Predictions and completion commit in one transaction; `(run, sample, model version)` deduplicates repeated samples. Errors retry with a bounded delay and a three-attempt computation budget, then remain visible as failed work. Logs omit raw payloads and database exception parameters. Training-progress envelopes are dispatched as already-indexed context, not passed to the telemetry classifier.
+
+The new serving manifest pins the current retrained artifact, feature schema, threshold, legacy feature code and runtime separately from the unchanged historical baseline. It verifies 53 feature names and three classes, and the compatibility test reproduces 120 healthy/40 contention fixture predictions. The active integrity gate now checks this verified serving version rather than expecting the retrained file to match the historical revision's hash. The historical manifest and golden fixture expectations remain unchanged. The bundle is **experimental**: runtime/fixture compatibility is not independent validation of live step adaptation or alert reliability.
+
+The worker requires valid GPU/IB measurements, actual polling interval, one GPU per node, and 30 seconds of contiguous eligible history. Gaps, changed source sequences and missing critical inputs restart warmup instead of being imputed into a healthy state. With exactly one declared training rank on that node, it can join only a completed eligible step at or before the sample, within 1.5 seconds. CUDA-local indices are not used as physical device mappings. Legacy unknown-alignment step values are permitted only as explicitly labeled replay proxies. Both adaptations remain experimental. Historical samples arriving behind a processed stream checkpoint receive `late_data` with no class; automatic historical recomputation and model-version reprocessing are separate work.
+
+`GET /api/v1/runs/{run_id}/predictions` uses the existing cluster-scoped reader permission. It accepts bounded `start`/`end`, node/GPU filters, `model_version`, `limit` (1–2,000), and a query-bound cursor. It returns model provenance, actual class probabilities, eligibility reasons, whole-window counts and run-wide queue status. Descending measurement-time pagination fixes a prediction-ingestion snapshot; new writes do not enter an existing page sequence. The console shows the newest 20 results and refreshes while work remains; explicit telemetry refresh also refreshes ML results. Current evidence export retains its existing telemetry/training snapshot; predictions can be read separately through this endpoint.
+
+Stop the worker before downgrading schema. Downgrading revision 0005 removes derived predictions/model registration and requeues worker-owned batches. After re-upgrading and restarting the worker, raw batches regenerate those results; original measurement/batch identities and hashes remain unchanged. Never use schema downgrade as a routine reprocessing command. Alerts, incident confirmation/recovery, demo controls, continuous cluster-wide deployment and bounded local retention are not implemented by this inference slice.
+
+### Window-scoped health evidence
+
+The protected `GET /api/v1/runs/{run_id}/health` endpoint projects saved predictions into bounded source timelines and sustained detections. It accepts `start`, `end`, optional `node_id` and `gpu_index`, selects the current registered model, and returns its version and prediction snapshot. It does not change predictions or insert incidents. Five seconds of contiguous abnormal outputs qualifies a detection; five subsequent contiguous healthy seconds establishes observed recovery. Missing outputs, time gaps and collector session boundaries interrupt evidence. UI policy `sustained-v1` is experimental and notifications remain disabled. See [the console behavior and limitations](console.md) before treating counts as incidents or live alerts.

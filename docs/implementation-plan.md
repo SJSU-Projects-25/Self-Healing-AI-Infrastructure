@@ -155,7 +155,7 @@ Use a standard-library HTTPS client initially, with certificate verification ena
 
 Retry network failures, timeouts, `408`, `429`, and retryable server failures. Pause and surface authentication failures; quarantine malformed/conflicting payloads with an explanation rather than retrying them forever. Deliver backlog fairly across runs so one broken run cannot block others.
 
-Initial spool budget is 1 GiB, with warning at 70 percent and critical status at 90 percent. Delete acknowledged spool files only after a 24-hour grace. At capacity, preserve unacknowledged files, stop creating additional local batch files, and report backpressure; collection CSV retention remains a separate budget. Disk exhaustion can prevent collection, so report it as data loss risk rather than promising unlimited outage tolerance. Calibrate actual time coverage from measured payload size and site quota.
+Updated minimum requirement: keep only a small rolling retry buffer on HPC, bounded by both bytes and age across raw CSV/JSONL, batch files, journals and logs. Delete acknowledged local data promptly. During prolonged outages, discard the oldest unsent measurements when the configured budget expires, retain recent data, and persist explicit dropped counts/time ranges. Report the gap to the server and reset inference continuity; do not imply lossless recovery with bounded storage. Measure payload rate and site quota before selecting limits. The current demo's journal guard and finite allocation are not this complete retention implementation.
 
 ## 10 PostgreSQL schema and retention
 
@@ -283,6 +283,14 @@ Use unit tests for temporal/state logic and PostgreSQL integration tests for dat
 CI runs formatting/linting, relevant type checks, unit and PostgreSQL integration tests, container builds/smoke checks, and dependency/image checks. Use small de-identified fixtures for routine checks; full datasets and fresh HPC evaluations run as explicit validation jobs. Do not require GPU access or cloud credentials for ordinary CI.
 
 Final evidence includes per-class precision/recall, incident-level detection, false contention alerts per healthy training hour, detection/recovery delay, p50/p95 pipeline latency, overhead, outage recovery, and model limitations. Set numeric event-quality acceptance with Saim after reviewing independent runs; do not invent generalization guarantees from the existing offline scores.
+
+### Required Label 2 demonstration
+
+Provide a repeatable healthy → Label 2 contention → healthy recovery scenario using recorded telemetry from verified stress-marked experiments. Send it through the same authenticated ingestion, durable inbox, feature processing, saved model, prediction storage and incident rules as live measurements. Expected scenario labels are evaluation metadata, never model inputs or forced predictions. Qualify the selected recording against the pinned model/feature bundle and report its observed results; a successful demonstration is not evidence of held-out accuracy.
+
+Expose Start, Pause/Resume, Stop and Reset demo controls, with a visible Demo label and separate run/scenario provenance. Use replay mode and an explicit playback clock so original measurement/step timing and sample spacing remain coherent. Reset creates a new run identity and retains prior evidence. Ordinary replay continues to suppress live notifications; this scenario may surface clearly marked demo incidents and in-application demo alerts through the same incident logic, isolated from production notification routes and remediation. No actual network stress or GPU allocation is required for the recorded-data demonstration.
+
+Prepare the model and preceding healthy history before marking the scenario ready. On the contention transition, classification should occur when the next batch is processed, with alert confirmation governed by consecutive eligible evidence. Display event time, receipt time, inference time and confirmation time, and measure actual latency against the existing pipeline targets. Do not promise zero-delay classification or wait for a five-/ten-minute display window to finish. Accept only a scenario that demonstrates actual model probabilities, contention confirmation and recovery; include stop/restart and duplicate-delivery checks.
 
 ## 18 Delivery and approval
 

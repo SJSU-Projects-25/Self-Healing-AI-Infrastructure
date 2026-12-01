@@ -33,6 +33,7 @@ import { TrainingPanel } from "./training";
 import { IncidentPanel } from "./incidents";
 import { PredictionsPanel } from "./predictions";
 import { HealthPanel, useHealth } from "./health";
+import { RunAlerts } from "./alerts";
 
 type View = "overview" | "jobs" | "coverage";
 type Window = [number, number];
@@ -557,6 +558,14 @@ export default function Console() {
                   </button>
                 </div>
               </div>
+              <RunAlerts
+                runId={selected}
+                onInspect={(node, start, end) => {
+                  setView("overview");
+                  setNode(node);
+                  zoom(start, end);
+                }}
+              />
               {view !== "jobs" && (
                 <div className="filters">
                   <div className="filter-node">

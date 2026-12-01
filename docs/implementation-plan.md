@@ -203,6 +203,8 @@ Proposed initial contention policy requires three consecutive eligible contentio
 
 Resolve a confirmed incident after six consecutive eligible healthy samples. A pause breaks candidate or recovery streaks but is informational; it does not automatically prove recovery from a confirmed contention incident. Missing data interrupts evidence continuity, preserves any unresolved incident, and adds stale status. Job completion closes monitoring with a reason; it does not invent healthy recovery. Use stable incident IDs across worker restarts.
 
+Implemented local first version (December 1): persisted incident confirmation/recovery times and IDs drive a selected-run alert banner and explicit opt-in browser notifications. It polls independently of chart filters using server time, suppresses replay/old/future evidence, treats initial load as a baseline, and retains bounded seen-phase keys locally. Browser delivery requires an open tab and OS/browser permission; it is best-effort and has no server delivery guarantee. The existing durable incident history is the inbox; email/webhook routing and a server notification outbox remain future work. Actual saved-model/incident end-to-end proof and controlled browser tests cover this core slice; independent alert accuracy remains unqualified.
+
 Generate one in-application notification intent for each confirmation and resolution transition. Reprocessing may create a historical revision, with lineage, but cannot resend the same live intent. If an external webhook/email channel is added, document that retries can duplicate messages unless the provider supports an idempotency key; preserve a stable notification ID.
 
 ## 13 Dashboard design

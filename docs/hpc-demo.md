@@ -310,15 +310,29 @@ sample sequences 0–278 on each node and step sequences 1–870 per rank, with
 matching API/outbox counts, SQLite integrity and a readable post-run database
 backup. Evidence is in `spool/hpc-segment-trial/audit-178148/`.
 
-One-hour job `178150` is currently validating the same managed data path, with
-2 P100s and a hard 61-minute allocation limit. A two-minute reverse-SSH delivery
-route interruption built a backlog while collection continued, then recovered
-to zero pending batches with no observed drops. This is an endpoint-unreachable
-drill, not a database outage. The automatic final auditor is waiting; its result
-will be `spool/hpc-segment-trial/audit-178150/report.json`. Require `passed: true`
-before claiming full-hour validation. The watcher/checkpoints and pinned source
-manifests are in that parent directory. Current development includes a later
-standalone-CLI guard; it does not change the trial's enabled rolling path.
+One-hour job `178150` completed successfully (0:0, elapsed 3,601 seconds) on g2/g4
+and released both P100s. It delivered **14,396 samples and 77,220 steps** in
+**2,412 completed batches**, with zero dropped/pending/failed work. Per-node
+sample sequences 0–7,197 and per-rank step sequences 1–38,610 are contiguous;
+no managed CSV/JSONL segments remained after final durable retirement. A
+two-minute reverse-SSH delivery-route interruption built a backlog (83 pending
+batches observed) and fully recovered while collection continued. The API stayed
+running; this was an endpoint-unreachable drill rather than a database stop.
+
+`spool/hpc-segment-trial/audit-178150/report.json` has `passed: true`, including
+API/outbox reconciliation, queue drain, SQLite integrity, sequence checks,
+Slurm release, raw/log bounds and a readable private post-run database backup.
+Both pollers reported 21,620 KiB max RSS and roughly 1.9–2.0% of one CPU core
+(67.8/70.4 CPU seconds including child CPU accounting). Polling mean was ~0.50015s,
+P95 0.5001s and maxima 0.918s/0.844s. The checkpoint-observed raw storage maximum
+was 552,445 bytes; it is not continuous peak tracing. Resource usage does not
+establish causal training overhead or total concurrent-child memory.
+
+Actual model outputs for this live run are 10,137 healthy, 120 warming up and
+4,139 unavailable. Delivery success never converts missing model evidence into
+a health label. The worker processed all 14,396 observations. Pinned source
+manifests, snapshots, logs and private recovery state are in that parent folder.
+A later standalone-CLI guard does not change the trial's enabled rolling path.
 Multi-day endurance, preemption recovery, off-host restore and causal training
 slowdown remain unverified. No permanent service or recurring job was installed.
 

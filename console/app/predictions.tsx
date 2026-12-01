@@ -209,8 +209,9 @@ export function PredictionsPanel({
                 Version: {current.model.model_version} · Features:{" "}
                 {current.model.feature_version}. Scores are classifier
                 probabilities, not calibrated reliability. Live step adaptation
-                and legacy replay proxies remain experimental; alerts and
-                automated actions are disabled in this slice.
+                and legacy replay proxies remain experimental. Incident
+                confirmation and browser alerts are shown separately. Automated
+                actions are disabled.
               </div>
             </>
           )}

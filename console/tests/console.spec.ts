@@ -119,6 +119,9 @@ function evidence(node: string | null, start = 100, end = 150): Investigation {
 }
 
 test.beforeEach(async ({ page }) => {
+  await page.route("**/api/runs/test-capture", (route) =>
+    route.fulfill({ json: { server_time: 200, run } }),
+  );
   await page.route("**/api/runs/test-capture/incidents?*", (route) =>
     route.fulfill({
       json: {
@@ -256,7 +259,7 @@ test("ML panel displays real-response probabilities and scoped eligibility witho
   await expect(panel).toContainText("94.0%");
   await expect(panel).toContainText("Experimental model");
   await expect(panel).toContainText(
-    "alerts and automated actions are disabled",
+    "Incident confirmation and browser alerts are shown separately",
   );
   await expect(panel).toContainText("20 / 40");
   await page.getByLabel("Node filter").selectOption("g9");
@@ -807,4 +810,316 @@ test("local acknowledgement proxy rejects cross-origin and unknown writes", asyn
       })
     ).status(),
   ).toBe(404);
+});
+
+async function mockBrowserAlerts(
+  page: import("@playwright/test").Page,
+  denied = false,
+) {
+  await page.addInitScript(
+    ({ denied }) => {
+      const target = window as unknown as {
+        alertDeliveries: { title: string; tag: string }[];
+        alertPermissionRequests: number;
+      };
+      target.alertDeliveries = [];
+      target.alertPermissionRequests = 0;
+      class BrowserNotification {
+        static permission: NotificationPermission = "default";
+        static async requestPermission() {
+          target.alertPermissionRequests++;
+          this.permission = denied ? "denied" : "granted";
+          return this.permission;
+        }
+        constructor(title: string, options: { tag: string }) {
+          target.alertDeliveries.push({ title, tag: options.tag });
+        }
+        close() {}
+      }
+      Object.defineProperty(window, "Notification", {
+        value: BrowserNotification,
+        configurable: true,
+      });
+    },
+    { denied },
+  );
+}
+
+const alertIncident = {
+  id: "20000000-0000-4000-8000-000000000001",
+  model_version: "fixture-model",
+  policy_version: "incident-v1",
+  node_id: "g8",
+  gpu_index: 0,
+  fault: "ib_contention",
+  status: "confirmed",
+  first_at: 185,
+  last_at: 200,
+  last_abnormal_at: 200,
+  confirmed_at: 195,
+  recovered_at: null as number | null,
+  evidence: { abnormal_observations: 30, step_sources: ["completed_step"] },
+  acknowledged_at: null,
+};
+
+test("run banner and opt-in browser alerts follow confirmation/recovery once across paused filters", async ({
+  page,
+}) => {
+  await mockBrowserAlerts(page);
+  await page.clock.install();
+  let phase = "empty";
+  await page.route("**/api/runs/test-capture/incidents?*", (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    const item = {
+      ...alertIncident,
+      status: phase,
+      ...(phase === "recovered" ? { recovered_at: 199 } : {}),
+    };
+    const items =
+      phase !== "empty" &&
+      Number(query.get("end")) > 185 &&
+      !query.has("node_id")
+        ? [item]
+        : [];
+    return route.fulfill({
+      json: {
+        run_id: run.run_id,
+        mode: "live",
+        server_time: 200,
+        items,
+        counts: items.length ? { [phase]: 1 } : {},
+        total: items.length,
+        truncated: false,
+        pending_predictions: 0,
+        can_acknowledge: false,
+      },
+    });
+  });
+  await page.goto("/");
+  const banner = page.getByRole("region", { name: "Run alerts", exact: true });
+  await expect(banner).toContainText("Monitoring for confirmed incidents");
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { alertPermissionRequests: number })
+          .alertPermissionRequests,
+    ),
+  ).toBe(0);
+  await banner
+    .getByRole("button", { name: "Enable browser alerts", exact: true })
+    .click();
+  await expect(
+    banner.getByRole("button", { name: "Pause browser alerts", exact: true }),
+  ).toBeVisible();
+  await page.getByLabel("Node filter").selectOption("g9");
+  phase = "confirmed";
+  await page.clock.fastForward(6000);
+  await expect(banner).toContainText("1 confirmed model incident");
+  await expect(banner).toContainText("g8");
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as unknown as { alertDeliveries: unknown[] }).alertDeliveries
+            .length,
+      ),
+    )
+    .toBe(1);
+  await page.clock.fastForward(11000);
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { alertDeliveries: unknown[] }).alertDeliveries
+          .length,
+    ),
+  ).toBe(1);
+  phase = "recovered";
+  await page.clock.fastForward(6000);
+  await expect(banner).toContainText("IB contention · recovered");
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as unknown as { alertDeliveries: unknown[] }).alertDeliveries
+            .length,
+      ),
+    )
+    .toBe(2);
+  await page.reload();
+  await expect(banner).toContainText("IB contention · recovered");
+  await page.clock.fastForward(6000);
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { alertDeliveries: unknown[] }).alertDeliveries
+          .length,
+    ),
+  ).toBe(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBeTruthy();
+});
+
+for (const mode of ["replay", "stale", "stale-status", "future"] as const) {
+  test(`${mode} evidence never creates a new browser notification`, async ({
+    page,
+  }) => {
+    await mockBrowserAlerts(page);
+    await page.clock.install();
+    let items: (typeof alertIncident)[] = [];
+    await page.route("**/api/runs/test-capture/incidents?*", (route) =>
+      route.fulfill({
+        json: {
+          run_id: run.run_id,
+          mode: mode === "replay" ? "replay" : "live",
+          server_time: 200,
+          items,
+          counts: items.length ? { confirmed: 1 } : {},
+          total: items.length,
+          truncated: false,
+          pending_predictions: 0,
+        },
+      }),
+    );
+    await page.goto("/");
+    const banner = page.getByRole("region", {
+      name: "Run alerts",
+      exact: true,
+    });
+    await expect(banner).toContainText(
+      mode === "replay"
+        ? "Historical data does not generate live notifications"
+        : "Monitoring for confirmed incidents",
+    );
+    if (mode !== "replay")
+      await banner
+        .getByRole("button", { name: "Enable browser alerts", exact: true })
+        .click();
+    else await expect(banner.getByRole("button")).toBeDisabled();
+    items = [
+      {
+        ...alertIncident,
+        ...(mode === "stale"
+          ? { confirmed_at: 100, last_at: 110 }
+          : mode === "stale-status"
+            ? { confirmed_at: 185, last_at: 185, status: "stale" }
+            : mode === "future"
+              ? { confirmed_at: 250, last_at: 250 }
+              : {}),
+      },
+    ];
+    await page.clock.fastForward(6000);
+    if (mode !== "replay")
+      await expect(banner).toContainText("recovery is unknown");
+    expect(
+      await page.evaluate(
+        () =>
+          (window as unknown as { alertDeliveries: unknown[] }).alertDeliveries
+            .length,
+      ),
+    ).toBe(0);
+  });
+}
+
+test("browser permission denial preserves in-app alerts and monitor errors never claim recovery", async ({
+  page,
+}) => {
+  await mockBrowserAlerts(page, true);
+  await page.clock.install();
+  let failed = false;
+  await page.route("**/api/runs/test-capture/incidents?*", (route) =>
+    route.fulfill(
+      failed
+        ? { status: 503, json: { error: "offline" } }
+        : {
+            json: {
+              run_id: run.run_id,
+              mode: "live",
+              server_time: 200,
+              items: [alertIncident],
+              counts: { confirmed: 1 },
+              total: 1,
+              truncated: false,
+              pending_predictions: 0,
+            },
+          },
+    ),
+  );
+  await page.goto("/");
+  const banner = page.getByRole("region", { name: "Run alerts", exact: true });
+  await expect(banner).toContainText("1 confirmed model incident");
+  await banner
+    .getByRole("button", { name: "Enable browser alerts", exact: true })
+    .click();
+  await expect(banner).toContainText("Browser permission was not granted");
+  await expect(banner).toContainText("1 confirmed model incident");
+  failed = true;
+  await page.clock.fastForward(6000);
+  await expect(banner).toContainText("Incident state is unknown; retrying");
+  await expect(banner).not.toContainText("recovered");
+});
+
+test("browser notifications preserve transition order without resending a recovered incident's confirmation", async ({
+  page,
+}) => {
+  await mockBrowserAlerts(page);
+  await page.clock.install();
+  let items: (typeof alertIncident)[] = [];
+  await page.route("**/api/runs/test-capture/incidents?*", (route) =>
+    route.fulfill({
+      json: {
+        run_id: run.run_id,
+        mode: "live",
+        server_time: 200,
+        items,
+        counts: items.length ? { confirmed: 1, recovered: 1 } : {},
+        total: items.length,
+        truncated: false,
+        pending_predictions: 0,
+      },
+    }),
+  );
+  await page.goto("/");
+  const banner = page.getByRole("region", { name: "Run alerts", exact: true });
+  await expect(banner).toContainText("Monitoring for confirmed incidents");
+  await banner
+    .getByRole("button", { name: "Enable browser alerts", exact: true })
+    .click();
+  items = [
+    {
+      ...alertIncident,
+      id: "20000000-0000-4000-8000-000000000002",
+      first_at: 195,
+      confirmed_at: 200,
+    },
+    {
+      ...alertIncident,
+      first_at: 170,
+      confirmed_at: 175,
+      last_abnormal_at: 189,
+      last_at: 194,
+      recovered_at: 194,
+      status: "recovered",
+    },
+  ];
+  await page.clock.fastForward(6000);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as unknown as { alertDeliveries: unknown[] }).alertDeliveries
+            .length,
+      ),
+    )
+    .toBe(2);
+  const events = await page.evaluate(() =>
+    (
+      window as unknown as { alertDeliveries: { tag: string }[] }
+    ).alertDeliveries.map((event) => event.tag),
+  );
+  expect(events[0]).toContain(":recovered:194");
+  expect(events[1]).toContain(":confirmed:200");
 });

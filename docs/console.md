@@ -37,6 +37,55 @@ The `console` profile builds a pinned Node image, creates a standalone productio
 - Its observed GPU inventory shows recorded model/UUID, capacity range and peak matched memory use. Multiple identities or capacity changes stay visible. Historical uploads without context show unknown values, independently of GPU activity coverage.
 - Export evidence to download the selected run metadata, query snapshot, window, source summaries and observations as JSON. No reader/publisher credential is included.
 
+## Live run alerts
+
+Select a live job capture and use **Enable browser alerts** in the banner above
+the chart filters. Allow the browser's notification prompt and enable that
+browser's notifications in macOS if needed. Permission is requested only from
+this button; rejected or unavailable permission leaves in-app alerts working.
+**Pause browser alerts** disables local browser delivery. The preference is
+remembered locally when browser storage is available. No reader token enters
+the browser or notification content.
+
+The banner monitors the **selected run across all nodes** every five seconds,
+using server time. It operates in Overview, Job captures and Instrumentation,
+even when Follow live is off or a chart/node/time filter is selected. Changing
+the selected run switches monitoring. Confirmed incidents and recent recoveries
+link to their source/evidence interval. Stale evidence and polling failures show
+unknown recovery/state rather than a healthy conclusion; queued model outputs
+and truncated incident pages remain explicit.
+
+Browser delivery is for new confirmation/recovery transitions after an initial
+successful baseline. Existing incidents still appear in the banner, but opening
+or refreshing a tab does not resend them. Transition identity is incident ID,
+phase and measurement time; the latest 200 seen keys persist locally. Repeated
+polls and reloads do not resend the same phase. This is best-effort open-tab
+notification, not a server acknowledgement/delivery ledger or a guarantee across
+multiple tabs/devices. Native notification tags also use the stable phase key.
+
+Only transitions of the current incident phase measured within 30 seconds of server time are eligible;
+more than one second into the future is rejected. Recorded/replay runs suppress
+all browser alerts, including artificially recent timestamps. Confirmation notifications and active banners
+require confirmed evidence within ten seconds; silence cannot establish recovery.
+Notifications are ordered by transition time, so an older recovery cannot follow a newer confirmation. The worker's persisted five-second confirmation/recovery policy supplies the
+transitions; chart shading or a single model label does not directly send alerts.
+
+Keep the selected run's tab open. Browser/OS permission, background timer
+throttling, suspension and connectivity affect delivery. There is no closed-tab
+push, email/webhook dispatch, multi-user routing or automated remediation in
+this version. Model accuracy and training root cause remain experimental.
+
+The core acceptance test reads a pinned 240-observation slice of actual job
+90538, imports it through the public contract/API, and runs the saved model and
+incident processor without overriding classifications. It obtains 47 contention,
+133 healthy and 60 warmup outputs, a confirmed then recovered incident, and stable
+identity after retry. Browser tests separately substitute the native Notification
+API to verify opt-in, confirmation/recovery, duplicate/reload suppression,
+replay/stale/future safeguards, permission denial, filters and connection errors.
+Actual OS notification display is a user permission check, not an automated
+provider-delivery assertion. Production-container and real-recording visual
+checks are recorded in [the current handoff](project-info.md).
+
 ## API and calculation semantics
 
 The Completed training steps panel uses an independent, deduplicated event stream. Its chart shares the capture's UTC time domain and zoom scope with GPU/port charts. It shows per-bucket mean duration, distinct recorded/eligible counts, warmup/clock exclusions, pooled steady P95, per-rank P95 and processing rates within measured steps. Missing declared ranks are described as having no completions in the window; they are not classified as stalled. Node filtering and evidence export include progress, even for a capture with no GPU samples yet. Progress coverage is a count of unique events, never divided by poller sample count.
@@ -86,7 +135,7 @@ The next review slice adds **Model health & detections** above the GPU charts. P
 
 `GET /api/v1/runs/{run_id}/health?start=...&end=...` uses existing reader authorization and cluster isolation, a maximum 24-hour window, optional node/GPU filters, and one repeatable-read snapshot. SQL computes contiguous segments within each model/source/collector session; ≥5 seconds and at least three abnormal observations qualify. Gaps over 1.5 seconds, duplicate timestamps, unknown outputs, state changes and collector restarts break continuity. Recovery requires the immediately following healthy segment to last ≥5 seconds without a preceding gap. Recent terminal abnormal evidence expires to “Recovery not observed” after ten seconds without new evidence, never to healthy. These conservative thresholds are an experimental display policy, not calibrated alert performance.
 
-The timeline contains at most 2,000 source/time cells (120 per source maximum) and the latest 100 detections with an exact total and truncation flag. Select a node for allocations exceeding 2,000 sources. Detection durations are first-to-last observed times **within the selected window**, so narrowing the window can shorten/remove a detection. Historical recordings are labeled as recorded evidence, never current alerts. Current detections are read-time projections, not durable incident records; acknowledgement, notification delivery, incident persistence and remediation remain subsequent work. The model-serving manifest still correctly reports operational alerts disabled.
+The timeline contains at most 2,000 source/time cells (120 per source maximum) and the latest 100 detections with an exact total and truncation flag. Select a node for allocations exceeding 2,000 sources. Detection durations are first-to-last observed times **within the selected window**, so narrowing the window can shorten/remove a detection. Historical recordings are labeled as recorded evidence, never current alerts. Current detections are read-time projections, not durable incident records; acknowledgement, notification delivery, incident persistence and remediation remain subsequent work. The model-serving manifest reports server delivery disabled; the later open-console alert feature below is based on persisted incidents.
 
 Validation for this slice: **164 Python tests and 12 browser tests pass**; production API/console builds, Ruff, TypeScript and Prettier pass. The real Label 2 recording retains 480 contention and 826 healthy classifications. It produces two sustained source detections: `g2` and `g7`, each 240 abnormal classifications over 119.5 seconds, both followed by observed recovery. The browser verified chart bands, source/window navigation and phone layout without horizontal page overflow or JavaScript errors. Review screenshots are ignored local artifacts under `spool/health-review/`. No new HPC job or stress workload was launched.
 
@@ -95,3 +144,5 @@ The durable incident slice adds **Incident history** below the first telemetry/e
 Acknowledgement uses the optional [operator capability](ingestion.md#durable-incidents-and-local-acknowledgement), stays separate from recovery, and survives refresh/restart. Missing operator configuration leaves reads working with the action disabled. Same-origin checks and a fixed POST allowlist protect the local BFF; API reader/publisher roles cannot acknowledge. The React panel polls the durable incident inbox every five seconds and displays incomplete-processing/error states explicitly. It does not send external notifications or represent a production-qualified alert policy.
 
 Verification: **170 Python tests and 14 isolated browser tests pass**, including transactional crash rollback, restart/checkpoint behavior, concurrent processing, role/cluster isolation, idempotent acknowledgement, gap/session/late-data boundaries, delayed recovery, ordered events, migration rollback/rebuild, partial model context and browser write protections. API, inference-worker and console images build; TypeScript, Ruff and formatting pass. The real recording has two recovered incidents and six audit transitions, with all 3,111 existing prediction/eligibility records retained. Screenshots are private ignored artifacts in `spool/incident-review/`; no historical incident was acknowledged just to exercise the UI.
+
+December 1 core-delivery follow-up: 211 PostgreSQL-suite tests pass, including the real-model ingestion-to-recovered-incident proof. The new top-level banner and opt-in browser notifications complement the existing inbox; TypeScript, formatting and the production build pass. All 21 browser cases pass against the production container, including the original 14 and seven alert delivery/suppression cases. Prior paragraphs are historical checkpoints; see the current handoff for final counts and live trial status.

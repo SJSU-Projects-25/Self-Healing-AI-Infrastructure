@@ -310,8 +310,8 @@ export function HealthPanel({
         Abnormal and recovery segments each require ≥5s of consecutive model
         outputs with gaps ≤1.5s, within one collector session. Shading on the
         charts marks sustained abnormal periods across the selected sources; it
-        does not prove a cause or training impact. Notifications and automated
-        actions remain disabled.
+        does not prove a cause or training impact. Persistent incidents and
+        browser alerts are shown separately. Automated actions remain disabled.
       </p>
     </section>
   );

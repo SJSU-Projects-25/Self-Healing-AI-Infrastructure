@@ -312,7 +312,8 @@ export function IncidentPanel({
         evidence is never recovery. Acknowledgement records review only. Open
         and stale incidents stay listed when their last evidence falls before
         the selected window; recovered and dismissed incidents follow the
-        window. External notifications and automated actions remain disabled.
+        window. Browser alerts are configured above. Email/webhook delivery and
+        automated actions remain disabled.
       </p>
     </section>
   );

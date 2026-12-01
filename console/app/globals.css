@@ -2325,3 +2325,37 @@ td small,
   font-size: 10px;
   color: #687c98;
 }
+
+.run-alerts {
+  margin-bottom: 20px;
+  padding: 20px;
+}
+.run-alerts.abnormal {
+  border-color: #e1a049;
+  background: #fffaf0;
+}
+.run-alerts p {
+  font-size: 12px;
+}
+.run-alert {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: center;
+  margin: 10px 0;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.run-alert.recovered b {
+  color: #247654;
+}
+.run-alerts .panel-heading {
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 0;
+  margin-bottom: 12px;
+}
+.run-alerts .training-footnote {
+  padding: 0;
+  margin-top: 12px;
+}

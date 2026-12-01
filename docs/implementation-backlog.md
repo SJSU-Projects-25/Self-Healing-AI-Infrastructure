@@ -107,6 +107,8 @@ Status: first delivery slice is committed in `2978a8e`, with the reply-loss Post
 
 Dependencies: baseline and contract. Can proceed against stored replay independently of live transport.
 
+Completed-step foundation: recorder committed in `3a9f30f`, storage and scoped queries in `da55163`, and journal/Slurm delivery in `08d26b0`; the console integration and verification record accompany this checkpoint. An opt-in standard-library recorder surrounds completed DDP iterations on every rank; a durable JSONL journal forwards `training-progress-v1` batches independently of poller samples. Migration `0004_training_progress` indexes unique session/rank/step events atomically with receipts. Bounded investigation queries exclude warmup/clock-discontinuity events, retain completion-time causality, and expose per-rank durations and measured-step processing rates. The console aligns this evidence with GPU/port charts and supports progress-only captures. Fresh job `177015` reconciled all 1,852 raw event IDs and 558 samples; no GPUs remain allocated. Validation: 148 Python tests pass plus the known upstream manifest failure, and nine browser tests pass. This is not completion of the model/causal-feature package below: backward feature joins, collective/input phase timing, overhead measurements, independent slowdown scenarios and candidate model evaluation remain open.
+
 - Commit: `refactor(features): share versioned causal transformations`.
 - Extract shared training/replay/inference feature code. Correct run/session boundaries, backward step joins, predecessor handling, rolling windows with jitter/gaps, and quality eligibility. Preserve IB feature units.
 - Commit: `fix(model): evaluate corrected features with complete job grouping`.

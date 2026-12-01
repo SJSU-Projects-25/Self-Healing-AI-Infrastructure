@@ -6,6 +6,8 @@ export type SourceProgress = {
   data_status: string;
 };
 export type Run = {
+  progress_count?: number;
+  training_sources?: TrainingSource[];
   cluster_id: string;
   run_id: string;
   job_id: string;
@@ -80,6 +82,7 @@ export type Finding = {
   end: number | null;
 };
 export type Investigation = {
+  training?: TrainingProgress | null;
   run_id: string;
   start: number;
   end: number;
@@ -104,4 +107,42 @@ export type Investigation = {
   points: Point[];
   findings: Finding[];
   method_version: string;
+};
+
+export type TrainingSource = {
+  training_session_id: string;
+  rank: number;
+  node_id: string;
+};
+export type RankProgress = TrainingSource & {
+  event_count: number;
+  valid_count: number;
+  warmup_count: number;
+  clock_adjusted_count: number;
+  mean_ms: number | null;
+  p95_ms: number | null;
+  max_ms: number | null;
+  measured_ms: number | null;
+  items_processed: number | null;
+  items_per_measured_second: number | null;
+  first_completed_at: number;
+  last_completed_at: number;
+  timing_methods: string[];
+};
+export type TrainingProgress = {
+  snapshot: number;
+  event_count: number;
+  valid_count: number;
+  warmup_count: number;
+  clock_adjusted_count: number;
+  p95_ms: number | null;
+  bucket_seconds: number;
+  ranks: RankProgress[];
+  missing_ranks: TrainingSource[];
+  points: (TrainingSource & {
+    timestamp: number;
+    valid_count: number;
+    mean_ms: number | null;
+    max_ms: number | null;
+  })[];
 };

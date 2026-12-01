@@ -11,6 +11,8 @@ For the temporary GPU-cluster-to-laptop path without AWS, see the [HPC HTTPS dem
 The [React investigation console](docs/console.md) adds aligned node comparisons, interval inspection, normalized network rates, evidence and instrumentation coverage over the same API. See the [product direction](docs/product-direction.md) for the platform-engineer/operator workflows, Aria Networks research, and remaining instrumentation and commercial release requirements.
 
 `telemetry-v2` preserves observed GPU UUID/model and memory capacity alongside samples, with v1 uploads still supported. The console displays device context and matched memory percentages when recorded; historical unknowns remain explicit.
+
+Opt-in per-rank recording now supplies distinct completed steps through `training-progress-v1`. The console aligns step durations and measured-step processing rates with GPU/port activity, excluding warmup and clock-discontinuity events from steady statistics. See the [demo runbook](docs/hpc-demo.md#completed-step-recording) for setup and the verified real HPC capture.
  
 > **Team:** Ashish Bhusal · Madhunica Balasubramanian · Nishan Paudel · Saim Sheikh
 > 

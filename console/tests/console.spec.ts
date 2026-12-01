@@ -342,3 +342,91 @@ test("older captures expose unknown device context instead of a memory percentag
     }),
   ).toHaveCount(2);
 });
+
+test("distinct training steps remain visible without GPU samples and follow the node filter", async ({
+  page,
+}) => {
+  await page.route("**/api/runs", (route) =>
+    route.fulfill({
+      json: {
+        server_time: 200,
+        next_cursor: null,
+        items: [
+          {
+            ...run,
+            sources: [],
+            sample_count: 0,
+            progress_count: 20,
+            training_sources: [
+              { training_session_id: "test-session", node_id: "g8", rank: 0 },
+              { training_session_id: "test-session", node_id: "g9", rank: 1 },
+            ],
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/runs/test-capture/investigation?*", (route) => {
+    const node = new URL(route.request().url()).searchParams.get("node_id");
+    const data = evidence(node);
+    Object.assign(data, { samples: 0, gpu_count: 0, sources: [], points: [] });
+    const ranks = ["g8", "g9"]
+      .filter((value) => !node || value === node)
+      .map((node_id) => ({
+        training_session_id: "test-session",
+        node_id,
+        rank: node_id === "g8" ? 0 : 1,
+        event_count: 10,
+        valid_count: node_id === "g8" ? 8 : 7,
+        warmup_count: 2,
+        clock_adjusted_count: node_id === "g8" ? 0 : 1,
+        mean_ms: node_id === "g8" ? 100 : 200,
+        p95_ms: node_id === "g8" ? 100 : 200,
+        max_ms: node_id === "g8" ? 100 : 200,
+        measured_ms: 800,
+        items_processed: 128,
+        items_per_measured_second: node_id === "g8" ? 160 : 80,
+        first_completed_at: 110,
+        last_completed_at: 140,
+        timing_methods: ["cuda-synchronized-wall-v1"],
+      }));
+    data.training = {
+      snapshot: 20,
+      event_count: ranks.length * 10,
+      valid_count: ranks.reduce((sum, rank) => sum + rank.valid_count, 0),
+      warmup_count: ranks.length * 2,
+      clock_adjusted_count: node ? 0 : 1,
+      p95_ms: 200,
+      bucket_seconds: 10,
+      ranks,
+      missing_ranks: [],
+      points: ranks.map((rank) => ({
+        ...rank,
+        timestamp: 120,
+        valid_count: 3,
+        mean_ms: rank.mean_ms,
+        max_ms: rank.max_ms,
+      })),
+    };
+    return route.fulfill({ json: data });
+  });
+  await page.goto("/");
+  const panel = page.locator(".training-panel");
+  await expect(panel).toContainText("20 recorded steps");
+  await expect(panel).toContainText("160");
+  await expect(panel).toContainText("cuda-synchronized-wall-v1");
+  await expect(panel).toContainText("not total job throughput");
+  await expect(panel.locator(".recharts-line-dot").first()).not.toHaveCSS(
+    "fill",
+    "rgb(255, 255, 255)",
+  );
+  await page.getByLabel("Node filter").selectOption("g8");
+  await expect(panel).toContainText("10 recorded steps");
+  await expect(panel.locator("tbody tr")).toHaveCount(1);
+  await page
+    .getByRole("button", { name: "Instrumentation", exact: true })
+    .click();
+  await expect(
+    page.locator(".coverage-row").filter({ hasText: "Completed-step timing" }),
+  ).toContainText("8 steps");
+});

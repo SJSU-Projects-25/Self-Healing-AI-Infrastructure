@@ -29,6 +29,7 @@ import {
 import type { Finding, Investigation, Run, RunPage } from "../lib/types";
 import { ActivityMap, sourceColor, sourceName, Timeline } from "./charts";
 import { Inventory, memoryCapacity } from "./inventory";
+import { TrainingPanel } from "./training";
 
 type View = "overview" | "jobs" | "coverage";
 type Window = [number, number];
@@ -271,7 +272,12 @@ export default function Console() {
   const current =
     !error && data?.run_id === selected && dataScope === scope ? data : null;
   const nodes = useMemo(
-    () => [...new Set(run?.sources.map((s) => s.node_id) ?? [])],
+    () => [
+      ...new Set([
+        ...(run?.sources.map((s) => s.node_id) ?? []),
+        ...(run?.training_sources?.map((s) => s.node_id) ?? []),
+      ]),
+    ],
     [run],
   );
   const isCapture =
@@ -346,9 +352,10 @@ export default function Console() {
         },
         {
           name: "Completed-step timing",
-          count: current.step_count,
+          count: current.training?.valid_count ?? 0,
+          completedSteps: true,
           detail:
-            "Only steps with a valid completion timestamp are eligible. Running averages and unknown historical alignment are excluded.",
+            "Distinct completed steps are keyed by training session, rank and sequence. Warmup and clock-adjusted events are excluded from steady statistics.",
           action:
             "Record completed-step duration and completion time per rank.",
         },
@@ -857,10 +864,10 @@ export default function Console() {
                               onClick={() => setView("coverage")}
                             >
                               <span
-                                className={`status-dot ${current.step_count ? "green" : "amber"}`}
+                                className={`status-dot ${current.training?.valid_count ? "green" : "amber"}`}
                               />
-                              {current.step_count
-                                ? "Step timings available"
+                              {current.training?.valid_count
+                                ? "Completed-step evidence available"
                                 : "Training impact not yet measurable"}
                               <ArrowUpRight size={11} />
                             </button>
@@ -875,7 +882,8 @@ export default function Console() {
                               </span>
                             </div>
                           )}
-                          {!current.samples ? (
+                          {!current.samples &&
+                          !current.training?.event_count ? (
                             <div className="empty-state">
                               <Clock3 />
                               <h2>No measurements in this interval</h2>
@@ -953,6 +961,12 @@ export default function Console() {
                                   </div>
                                 </section>
                               </div>
+                              <TrainingPanel
+                                data={current.training}
+                                start={current.start}
+                                end={current.end}
+                                onZoom={zoom}
+                              />
                               <ActivityMap
                                 data={current}
                                 onSelect={(value, a, b) => {
@@ -1107,38 +1121,6 @@ export default function Console() {
                                   onZoom={zoom}
                                 />
                               </div>
-                              {current.step_count > 0 ? (
-                                <Timeline
-                                  data={current}
-                                  metric="step"
-                                  title="Training step observations"
-                                  subtitle="Causally timestamped readings · repeated steps remain sample-weighted"
-                                  unit="ms"
-                                  onZoom={zoom}
-                                />
-                              ) : (
-                                <div className="measurement-callout">
-                                  <Settings2 size={20} />
-                                  <div>
-                                    <strong>
-                                      The missing link: training impact
-                                    </strong>
-                                    <p>
-                                      We can observe GPU and port behavior. Add
-                                      completed-step and collective timings to
-                                      determine whether those signals coincide
-                                      with slower training.
-                                    </p>
-                                  </div>
-                                  <button
-                                    className="text-button"
-                                    onClick={() => setView("coverage")}
-                                  >
-                                    View instrumentation{" "}
-                                    <ArrowRight size={13} />
-                                  </button>
-                                </div>
-                              )}
                             </>
                           )}
                         </>
@@ -1179,12 +1161,17 @@ export default function Console() {
                                   </div>
                                   <div className="coverage-value">
                                     <strong>
-                                      {current.samples
-                                        ? `${((item.count / current.samples) * 100).toFixed(1)}%`
-                                        : "—"}
+                                      {item.completedSteps
+                                        ? `${count(item.count)} steps`
+                                        : current.samples
+                                          ? `${((item.count / current.samples) * 100).toFixed(1)}%`
+                                          : "—"}
                                     </strong>
                                     <small>
-                                      {count(item.count)} eligible observations
+                                      {count(item.count)}{" "}
+                                      {item.completedSteps
+                                        ? "distinct eligible step events"
+                                        : "eligible observations"}
                                     </small>
                                   </div>
                                 </div>

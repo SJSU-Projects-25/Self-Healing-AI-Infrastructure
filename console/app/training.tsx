@@ -11,7 +11,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { TrainingProgress, TrainingSource } from "../lib/types";
+import type { Detection, TrainingProgress, TrainingSource } from "../lib/types";
 import { clock, sourceColor } from "./charts";
 
 const key = (source: TrainingSource) =>
@@ -33,11 +33,13 @@ export function TrainingPanel({
   start,
   end,
   onZoom,
+  detections = [],
 }: {
   data?: TrainingProgress | null;
   start: number;
   end: number;
   onZoom: (start: number, end: number) => void;
+  detections?: Detection[];
 }) {
   const [drag, setDrag] = useState<[number, number] | null>(null);
   const rows = useMemo(() => {
@@ -149,6 +151,18 @@ export function TrainingPanel({
                     setDrag(null);
                   }}
                 >
+                  {detections.map((item) => (
+                    <ReferenceArea
+                      key={item.id}
+                      x1={item.first_at}
+                      x2={item.last_at}
+                      strokeOpacity={0}
+                      fill={
+                        item.state === "ib_contention" ? "#cf5548" : "#b57b15"
+                      }
+                      fillOpacity={0.12}
+                    />
+                  ))}
                   <CartesianGrid stroke="#edf1f6" vertical={false} />
                   <XAxis
                     dataKey="timestamp"

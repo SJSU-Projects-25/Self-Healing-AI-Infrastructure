@@ -119,6 +119,34 @@ function evidence(node: string | null, start = 100, end = 150): Investigation {
 }
 
 test.beforeEach(async ({ page }) => {
+  await page.route("**/api/runs/test-capture/health?*", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const node = params.get("node_id");
+    return route.fulfill({
+      json: {
+        run_id: "test-capture",
+        mode: "live",
+        start: Number(params.get("start")),
+        end: Number(params.get("end")),
+        server_time: 200,
+        snapshot: 40,
+        model_version: "fixture-model",
+        minimum_duration_seconds: 5,
+        maximum_gap_seconds: 1.5,
+        bucket_seconds: 5,
+        bucket_count: 10,
+        sources: (node ? [node] : ["g8", "g9"]).map((node_id) => ({
+          node_id,
+          gpu_index: 0,
+        })),
+        buckets: [],
+        detections: [],
+        detection_count: 0,
+        detections_truncated: false,
+        notifications_enabled: false,
+      },
+    });
+  });
   await page.route("**/api/runs/test-capture/predictions?*", (route) =>
     route.fulfill({
       json: {
@@ -523,4 +551,110 @@ test("distinct training steps remain visible without GPU samples and follow the 
   await expect(
     page.locator(".coverage-row").filter({ hasText: "Completed-step timing" }),
   ).toContainText("8 steps");
+});
+
+test("recorded model detections show node timelines, chart bands and scoped evidence", async ({
+  page,
+}) => {
+  await page.route("**/api/runs/test-capture/health?*", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const start = Number(params.get("start")),
+      end = Number(params.get("end"));
+    return route.fulfill({
+      json: {
+        run_id: "test-capture",
+        mode: "replay",
+        start,
+        end,
+        server_time: 200,
+        snapshot: 40,
+        model_version: "fixture-model",
+        minimum_duration_seconds: 5,
+        maximum_gap_seconds: 1.5,
+        bucket_seconds: (end - start) / 10,
+        bucket_count: 10,
+        sources: [{ node_id: "g8", gpu_index: 0 }],
+        buckets: [
+          {
+            node_id: "g8",
+            gpu_index: 0,
+            index: 4,
+            states: { ib_contention: 20, healthy: 2 },
+          },
+        ],
+        detections: [
+          {
+            id: "detection-1",
+            node_id: "g8",
+            gpu_index: 0,
+            state: "ib_contention",
+            first_at: 115,
+            last_at: 125,
+            observations: 20,
+            recovery: "observed",
+            recovered_at: 130,
+            step_sources: ["legacy_replay_proxy"],
+          },
+        ],
+        detection_count: 1,
+        detections_truncated: false,
+        notifications_enabled: false,
+      },
+    });
+  });
+  await page.goto("/");
+  const health = page.getByRole("region", {
+    name: "Model health and detections",
+  });
+  await expect(health).toContainText("20 IB contention");
+  await expect(health).toContainText(
+    "Recorded evidence · not a current cluster alert",
+  );
+  await expect(health).toContainText("Recovery observed");
+  await expect(health).toContainText("legacy replay step proxy");
+  await expect(
+    health.getByRole("button", { name: /20 IB contention, 2 Healthy/ }),
+  ).toBeVisible();
+  await expect(page.locator(".recharts-reference-area")).toHaveCount(3);
+  const request = page.waitForRequest((req) => {
+    if (!req.url().includes("/investigation?")) return false;
+    const params = new URL(req.url()).searchParams;
+    return (
+      params.get("node_id") === "g8" &&
+      params.get("start") === "105" &&
+      params.get("end") === "140"
+    );
+  });
+  await health
+    .getByRole("button", { name: /IB contention.*Recovery observed/ })
+    .click();
+  await request;
+  await expect(page.getByLabel("Node filter")).toHaveValue("g8");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(health).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBeTruthy();
+});
+
+test("failed model health reads remain unknown instead of healthy", async ({
+  page,
+}) => {
+  await page.route("**/api/runs/test-capture/health?*", (route) =>
+    route.fulfill({
+      status: 503,
+      json: { error: "Worker evidence unavailable" },
+    }),
+  );
+  await page.goto("/");
+  await expect(
+    page.getByText("Worker evidence unavailable Retrying. Health is unknown."),
+  ).toBeVisible();
+  await expect(
+    page.getByText("No abnormal model observations in this window", {
+      exact: true,
+    }),
+  ).toHaveCount(0);
 });

@@ -31,6 +31,7 @@ import { ActivityMap, sourceColor, sourceName, Timeline } from "./charts";
 import { Inventory, memoryCapacity } from "./inventory";
 import { TrainingPanel } from "./training";
 import { PredictionsPanel } from "./predictions";
+import { HealthPanel, useHealth } from "./health";
 
 type View = "overview" | "jobs" | "coverage";
 type Window = [number, number];
@@ -88,6 +89,7 @@ export default function Console() {
   const [finding, setFinding] = useState<Finding | null>(null),
     [rangeOpen, setRangeOpen] = useState(false),
     [draft, setDraft] = useState<[string, string]>(["", ""]);
+  const health = useHealth(selected, range?.[0], range?.[1], node, revision);
   const drawerRef = useRef<HTMLElement>(null);
   const run = runs.find((value) => value.run_id === selected) ?? null;
   useEffect(() => {
@@ -903,9 +905,18 @@ export default function Console() {
                             </div>
                           ) : (
                             <>
+                              <HealthPanel
+                                data={health.data}
+                                error={health.error}
+                                onSelect={(value, a, b) => {
+                                  setNode(value);
+                                  zoom(a, b);
+                                }}
+                              />
                               <div className="investigation-grid">
                                 <Timeline
                                   data={current}
+                                  detections={health.data?.detections}
                                   metric="gpu"
                                   title="Are the GPUs working together?"
                                   subtitle="GPU kernel activity · same timestamps across all peers"
@@ -970,6 +981,7 @@ export default function Console() {
                                 node={node}
                               />
                               <TrainingPanel
+                                detections={health.data?.detections}
                                 data={current.training}
                                 start={current.start}
                                 end={current.end}
@@ -1112,6 +1124,7 @@ export default function Console() {
                               <div className="network-grid">
                                 <Timeline
                                   data={current}
+                                  detections={health.data?.detections}
                                   metric="packets"
                                   title="Transmit packet rate"
                                   subtitle="Counter delta ÷ actual polling interval · one channel per node"
@@ -1121,6 +1134,7 @@ export default function Console() {
                                 />
                                 <Timeline
                                   data={current}
+                                  detections={health.data?.detections}
                                   metric="wait"
                                   title="Transmit-wait activity"
                                   subtitle="Native wait ticks ÷ actual polling interval · not a percentage"

@@ -3,10 +3,12 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
 from lens.api.app import authenticate_reader, get_store
+from lens.contracts.health import HealthView
 from lens.contracts.investigation import Investigation
 from lens.contracts.predictions import PredictionPage
 from lens.contracts.queries import RunDetail, RunPage, SeriesResponse, TelemetryPage
 from lens.storage import queries
+from lens.storage.health import health_view
 from lens.storage.ingestion import BatchStore, Publisher
 from lens.storage.investigation import investigate
 from lens.storage.predictions import prediction_page
@@ -31,6 +33,27 @@ def _call(function, *args, **kwargs):
 
 def create_query_router() -> APIRouter:
     router = APIRouter(prefix="/api/v1", tags=["telemetry queries"])
+
+    @router.get("/runs/{run_id}/health", response_model=HealthView)
+    def health(
+        run_id: RunID,
+        reader: Reader,
+        store: Store,
+        start: Bound,
+        end: Bound,
+        node_id: Node = None,
+        gpu_index: GPU = None,
+    ):
+        return _call(
+            health_view,
+            store.engine,
+            reader.cluster_id,
+            run_id,
+            start=start,
+            end=end,
+            node_id=node_id,
+            gpu_index=gpu_index,
+        )
 
     @router.get("/runs/{run_id}/predictions", response_model=PredictionPage)
     def predictions(

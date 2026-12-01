@@ -182,3 +182,40 @@ export type PredictionPage = {
   }[];
   next_cursor: string | null;
 };
+
+export type Detection = {
+  id: string;
+  node_id: string;
+  gpu_index: number;
+  state: "ib_contention" | "allreduce_pause";
+  first_at: number;
+  last_at: number;
+  observations: number;
+  recovery: "observed" | "not_observed" | "ongoing";
+  recovered_at: number | null;
+  step_sources: string[];
+};
+export type HealthView = {
+  run_id: string;
+  mode: "live" | "replay";
+  start: number;
+  end: number;
+  server_time: number;
+  snapshot: number;
+  model_version: string | null;
+  minimum_duration_seconds: number;
+  maximum_gap_seconds: number;
+  bucket_seconds: number;
+  bucket_count: number;
+  sources: { node_id: string; gpu_index: number }[];
+  buckets: {
+    node_id: string;
+    gpu_index: number;
+    index: number;
+    states: Record<string, number>;
+  }[];
+  detections: Detection[];
+  detection_count: number;
+  detections_truncated: boolean;
+  notifications_enabled: false;
+};

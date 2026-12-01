@@ -24,7 +24,9 @@ export async function GET(
       (path.length <= 3 &&
         /^[\w.:-]{1,128}$/u.test(path[1] || "") &&
         (path.length === 2 ||
-          ["series", "investigation", "predictions"].includes(path[2]))));
+          ["series", "investigation", "predictions", "health"].includes(
+            path[2],
+          ))));
   if (!allowed)
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   const allowedQuery = new Set([

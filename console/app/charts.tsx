@@ -13,7 +13,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { Investigation, Point } from "../lib/types";
+import type { Detection, Investigation, Point } from "../lib/types";
 
 export const COLORS = [
   "#5779dd",
@@ -55,6 +55,7 @@ export function Timeline({
   onZoom,
   network = false,
   brush = false,
+  detections = [],
 }: {
   data: Investigation;
   metric: "gpu" | "memory" | "packets" | "wait" | "step";
@@ -64,6 +65,7 @@ export function Timeline({
   onZoom: (start: number, end: number) => void;
   network?: boolean;
   brush?: boolean;
+  detections?: Detection[];
 }) {
   const [drag, setDrag] = useState<[number, number] | null>(null);
   const sources = useMemo(() => {
@@ -129,6 +131,12 @@ export function Timeline({
           </span>
         ))}
       </div>
+      {detections.length > 0 && (
+        <p className="detection-chart-key">
+          Red bands: sustained IB contention · Amber: sustained AllReduce pause
+          · model evidence across selected sources
+        </p>
+      )}
       {!valid ? (
         <div className="chart-empty">
           No eligible measurements in this interval.
@@ -189,6 +197,16 @@ export function Timeline({
                   boxShadow: "0 5px 20px #14294615",
                 }}
               />
+              {detections.map((item) => (
+                <ReferenceArea
+                  key={item.id}
+                  x1={item.first_at}
+                  x2={item.last_at}
+                  strokeOpacity={0}
+                  fill={item.state === "ib_contention" ? "#cf5548" : "#b57b15"}
+                  fillOpacity={0.12}
+                />
+              ))}
               {sources.map((s) =>
                 metric === "gpu" ? (
                   <Area

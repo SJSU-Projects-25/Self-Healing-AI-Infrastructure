@@ -6,7 +6,7 @@ Last updated: **November 30, 2026**, America/Los_Angeles. Branch at this checkpo
 
 Self-Healing AI Infrastructure (LENS) is the SJSU CMPE 295 project for diagnosing distributed GPU training problems using GPU, InfiniBand and training-step telemetry. Prioritize cluster operators/platform engineers and developers investigating slow jobs. The intended minimum is lightweight collection across authorized nodes, five-second HTTPS batches, bounded outage storage, server-side saved-model processing, real-time investigation and confirmed alerts. Automatic remediation follows monitoring and alerting.
 
-**Working today:** finite Slurm capture → restart-safe batching/publishing → authenticated FastAPI → PostgreSQL inbox → saved-model worker → versioned predictions → React investigation console with per-source health tracks and sustained detection summaries. Streamlit remains available for raw/recorded exploration. This is an experimental local demo, not a production-ready cluster-wide monitoring service. Durable incident records and notification delivery are not yet implemented.
+**Working today:** finite Slurm capture → restart-safe batching/publishing → authenticated FastAPI → PostgreSQL inbox → saved-model worker → versioned predictions → React investigation console with per-source health tracks, persisted incident lifecycle, audit history and acknowledgement. Streamlit remains available for raw/recorded exploration. This is an experimental local demo, not a production-ready cluster-wide monitoring service. Durable incidents and an operator-only acknowledgement workflow now form the in-app alert inbox; external notification delivery and controlled demo playback remain pending.
 
 ## Architecture and component map
 
@@ -23,6 +23,8 @@ FastAPI: lens/api/ -> atomic raw batches and indexed telemetry/progress in Postg
        | durable batch inbox with fenced, run-scoped leases
 Worker: lens/worker.py + lens/storage/worker.py + lens/inference.py
        -> verified model, bounded temporal context, persisted prediction/eligibility records
+Incident worker: lens/incident_worker.py + lens/storage/incidents.py
+       -> cursor-checkpointed incidents, ordered events, saved 5/10-minute context
        | reader-scoped API
 Next.js/React: console/ -> telemetry, completed-step charts, ML classifications, health/detections
 Streamlit: dashboard_app.py -> raw measurements and recorded experiment explorer
@@ -33,8 +35,8 @@ Streamlit: dashboard_app.py -> raw measurements and recorded experiment explorer
 | Contracts | `lens/contracts/`: telemetry-v1/v2, training-progress-v1; strict validation and immutable identities |
 | Collection | `lens/collection.py`, `lens/progress_collection.py`: incremental complete-line reads, durable cursors/outboxes, restart reconciliation |
 | Delivery | `lens/publisher.py`: bounded HTTP requests, retries/backoff, receipt verification, restart-safe acknowledgements |
-| Storage | `lens/storage/`, `migrations/`: PostgreSQL raw batches, indexed samples/steps, models and predictions |
-| Queries | `lens/api/queries.py`: runs, telemetry, series, investigation, predictions, health; reader role and cluster isolation |
+| Storage | `lens/storage/`, `migrations/`: PostgreSQL raw batches, indexed samples/steps, models, predictions, incidents and audit history |
+| Queries | `lens/api/queries.py`: runs, telemetry, series, investigation, predictions, health, incidents; scoped reader queries and operator-only acknowledgement |
 | Model | `lens/inference.py`, `model/serving-manifest.json`: trusted bundle verification and input eligibility |
 | Console | `console/app/`: aligned source charts, node/GPU inventory, per-rank steps, ML output and detection evidence |
 | Containers | `compose.yaml`, `containers/`: API, migration job, worker, console, Streamlit, private PostgreSQL |
@@ -52,10 +54,11 @@ PostgreSQL currently acts as both storage and the durable work queue. No Kafka, 
 6. Durable asynchronous inference: one leased batch/run at a time, parallel work across runs, fenced completion, bounded retries and idempotent predictions. Schema upgrade/downgrade/rebuild and restart behavior have integration coverage.
 7. React classification panel: whole-window class/eligibility counts, newest 20 outputs, model scores/version, queue state and measurement/processing timestamps. Explicit refresh and node/time filters apply.
 8. Model health tracks, detection summary, exact observed abnormal periods shaded on GPU/network/completed-step charts, source/time drill-down and recovery evidence. Historical data is labeled recorded; missing data is never healthy.
+9. Persistent incident worker with stable IDs, atomic checkpoints/state/events, suspected → confirmed → recovered lifecycle, stale/dismissed evidence, saved 5/10-minute model context and an in-app incident inbox. Acknowledgement requires a separate operator credential, records review without resolving health, and is idempotent. This is experimental local functionality; no external notifications or remediation.
 
 ### Model and detection semantics
 
-- Database head: **`0005_inference_worker`**. Apply migrations explicitly; API startup does not create/upgrade schema.
+- Database head: **`0006_incident_lifecycle`**. Apply migrations explicitly; API startup does not create/upgrade schema.
 - Active model: **`health-rf-eb9d4be-4e9f5ca0`**, from upstream retrained revision `eb9d4be`; 53 features, healthy / allreduce_pause / ib_contention classes.
 - Active feature policy: `legacy-health-v1-contiguous-v1`; experimental stage. `model/serving-manifest.json` pins hashes, feature order, runtime and AllReduce threshold **0.39840732939756723**. Original `model/baseline-manifest.json` is retained unchanged as historical evidence. The active integrity test checks the serving manifest; old documentation test failures refer to earlier checkpoints.
 - Runtime: Python 3.11, NumPy 1.26.4, pandas 2.2.3, scikit-learn 1.7.2, joblib 1.5.2; `uv.lock` pins dependencies.
@@ -63,7 +66,9 @@ PostgreSQL currently acts as both storage and the durable work queue. No Kafka, 
 - Live completed steps join backward only with unambiguous single-GPU/single-declared-rank placement and freshness ≤1.5s. Multi-GPU-per-node model serving is unsupported. Legacy replay step proxies are explicitly marked. These adapters have compatibility tests, not independent production alert validation.
 - Health API policy **`sustained-v1`**: ≥5s and ≥3 consecutive same-state abnormal observations within one source/collector session. Gaps >1.5s, unknown outputs, duplicate times, state changes and session changes break continuity. Recovery requires the immediately following contiguous healthy segment to last ≥5s. Terminal recent live evidence becomes “Recovery not observed” after ten seconds without new evidence.
 - Detections are **read-time projections of the selected window**, not durable incidents. Narrowing a window can shorten/remove one. At most 2,000 source/time cells, up to 120 cells/source, and the latest 100 detections are returned with total/truncation metadata. Mixed cells prioritize abnormal presence and expose counts; color does not establish continuous duration. Chart bands show those returned sustained detections across selected sources.
-- Probabilities are model scores, not calibrated reliability. Notifications and automatic actions are disabled. Model input compatibility and a convincing recording do not establish alert accuracy or training root cause.
+- Incident policy **`incident-v1`** independently persists source lifecycle across chart windows. Suspicions confirm after ≥5s/≥3 contiguous abnormal outputs; recovery confirms after ≥5s healthy. Short healthy interruptions remain one confirmed incident. Gaps/unknowns/session changes cannot recover it. Ten seconds of silence marks confirmed evidence stale; delayed measurement-contiguous evidence can recover it. Late inputs do not rewrite history. Cursor, state and audit changes commit together in 500-output chunks; a restarted worker resumes from its checkpoint. Unresolved incidents remain visible beyond the selected window; recovered/dismissed ones follow it. Acknowledgement is independent, scoped, operator-only and audited.
+- Five/ten-minute context contains past model output counts, withholding statuses and observed span at confirmation/recovery, constrained to source/session/model and a prediction snapshot. It is not a full independent causal baseline or measured job impact; short recordings are explicitly partial.
+- Probabilities are model scores, not calibrated reliability. External notifications and automatic actions are disabled. Model input compatibility and a convincing recording do not establish alert accuracy or training root cause.
 
 ## Verified data and latest checks
 
@@ -71,15 +76,15 @@ These database runs existed on the development laptop at this checkpoint; clonin
 
 | Run | Verified evidence |
 | --- | --- |
-| `label2_extensive_90538` | 1,440 replay measurements, 72 batches, g2/g7. Actual saved-model outputs: **826 healthy + 480 IB contention**, 120 warming up, 14 unavailable. Two sustained source detections, each 240 observations over 119.5s, followed by observed recovery. Legacy step proxy; historical, not a live incident. |
+| `label2_extensive_90538` | 1,440 replay measurements, 72 batches, g2/g7. Actual saved-model outputs: **826 healthy + 480 IB contention**, 120 warming up, 14 unavailable. Two sustained source detections, each 240 observations over 119.5s, followed by observed recovery; two persisted recovered incidents and six audit events. Legacy step proxy; historical, not a live incident. |
 | `hpc-demo-177015` | Fresh completed Slurm capture: 558 telemetry samples, 1,852 distinct completed steps (926/rank, g2/g4), 10 warmup, 1,842 eligible steps; steady pooled P95 ≈92.1ms. 222 eligible predictions healthy, 120 warming up, 216 unavailable. Two P100 identities recorded. Allocation completed and released. |
 | `hpc-demo-176952` | Earlier real two-node capture, 556 measurements; no completed-step evidence. |
 | `hpc-demo-176952-capacity-replay` | Explicit replay of that capture, 556 measurements; 12GiB reported capacity, 16.6% peak matched memory, unknown device model/UUID. Not additional live collection. |
 | `local-api-smoke` | One sample; warming up, not a healthy conclusion. |
 
-Latest validation: **164 Python tests passed** against disposable PostgreSQL, **12 browser tests passed** against the production console using isolated Brave with one worker; Ruff, formatting, TypeScript and API/console image builds passed. Visual review confirmed real contention tracks/bands, issue drill-down and mobile layout without page overflow or JavaScript errors. The inference checkpoint persisted 3,111 prediction/eligibility records and retained their exact row digest across worker/API restart. This is functional verification, not a scale/overhead benchmark or fresh all-cluster evaluation.
+Latest validation: **170 Python tests passed** against disposable PostgreSQL, **14 browser tests passed** against the production console using isolated Brave with one worker; Ruff, formatting, TypeScript and API/console image builds passed. Visual review confirmed real contention tracks/bands, issue drill-down and mobile layout without page overflow or JavaScript errors. The inference checkpoint persisted 3,111 prediction/eligibility records; incident backfill retained them and produced two incidents/six events across five run/model cursors. Incident identity, evidence, events and checkpoints are checked across restart. This is functional verification, not a scale/overhead benchmark or fresh all-cluster evaluation.
 
-Ignored local artifacts: `spool/inference-review/`, `spool/health-review/`, `spool/hpc-demo-177015/`. The historical Label 2 CSVs are tracked under `data/Label2/label2_extensive_90538/`; model fixtures are tracked under `tests/fixtures/`. Docker build contexts deliberately exclude raw `data/` and private artifacts.
+Ignored local artifacts: `spool/inference-review/`, `spool/health-review/`, `spool/incident-review/`, `spool/hpc-demo-177015/`. The historical Label 2 CSVs are tracked under `data/Label2/label2_extensive_90538/`; model fixtures are tracked under `tests/fixtures/`. Docker build contexts deliberately exclude raw `data/` and private artifacts.
 
 ## Start on another machine
 
@@ -99,10 +104,10 @@ docker compose -p lens-local-ingestion run --rm --no-deps \
   --volume "$PWD/secrets:/output" api lens-admin create-reader \
   --name "local console" --cluster-id sjsu --token-file /output/reader_token
 docker compose -p lens-local-ingestion --profile worker --profile console \
-  up --build -d --wait api worker console
+  up --build -d --wait api worker incidents console
 ```
 
-The API is <http://127.0.0.1:8000>, readiness `/health/ready`, interactive docs `/docs`; console <http://127.0.0.1:3000>. The optional `dashboard` profile serves Streamlit on <http://127.0.0.1:8501>. PostgreSQL has no published host port. Services run without root; the worker has configured limits of one CPU/768MiB. On another machine localhost refers to that machine, not the original laptop.
+The API is <http://127.0.0.1:8000>, readiness `/health/ready`, interactive docs `/docs`; console <http://127.0.0.1:3000>. The optional `dashboard` profile serves Streamlit on <http://127.0.0.1:8501>. PostgreSQL has no published host port. Services run without root; inference has configured limits of one CPU/768MiB, incident processing 0.5CPU/192MiB. For optional acknowledgement, provision a separate operator credential and use `compose.operator.yaml` as described in the [incident runbook](ingestion.md#durable-incidents-and-local-acknowledgement); normal read-only startup does not require it. On another machine localhost refers to that machine, not the original laptop.
 
 A fresh database is empty. Provision a separate publisher via [ingestion setup](ingestion.md#create-a-publisher-credential), then follow the [recorded replay](development.md#legacy-batch-conversion) or [finite HPC demo](hpc-demo.md) runbooks. `make replay-baseline` checks/converts recorded data in temporary storage; it does **not** restore database runs. Cluster IDs must match credentials. Do not label replay data live, fabricate missing measurements or force classifier outputs.
 
@@ -138,12 +143,11 @@ Database tests otherwise skip without an explicitly disposable `LENS_TEST_DATABA
 
 ## Required next work
 
-1. **Durable incident lifecycle:** persist stable identity, confirmation/recovery transitions, model/policy provenance and supporting evidence. Add 5/10-minute context, replay/live isolation, missing-data/stale handling, acknowledgement and reliable deduplicated in-app alert delivery. Existing read-time detections are the display/evidence starting point, not completed incident infrastructure.
-2. **Controlled Label 2 demo:** qualify real healthy → contention → recovery recording through the same ingestion/worker/incident path. Add Start/Pause/Resume/Stop/Reset, unique demo runs, visible Demo labeling, original-time playback and healthy-history priming. Measure trigger-to-prediction/confirmation latency. Never force model labels or require real cluster stress. Current recorded evidence view is not this controlled demo.
-3. **Bounded long-running HPC collection:** explicit byte AND age bounds, keep recent data, promptly remove acknowledged payloads, drop oldest unsent records with visible gap/drop counts when necessary. Current finite producers guard state/spool around 256MiB and stop on budget; the publisher retains input files. Continuous rolling retention is not implemented.
-4. **Authorized coverage:** collect from every GPU in the authorized allocation, test overhead, restarts and multi-source fairness. Current demos allocate two nodes; always-on all-cluster coverage requires administrator/site-supported deployment. No SSH access grants permission to collect arbitrary other jobs. Multi-GPU model input mapping needs qualification before serving.
-5. **Model qualification:** independently evaluate causal features, completed-step adaptation, health/pause/contention discrimination and alert metrics on held-out runs; quantify collection/recording overhead. Preserve existing compatibility fixtures and version artifacts/policies explicitly.
-6. **Release and scale:** retention/rollups, storage growth/partitioning, load testing, backup/restore, CI/release gates, authentication for public UI, then approved AWS deployment. Introduce a broker/managed services only when justified by measured load and budget. Remediation remains deferred.
+1. **Controlled Label 2 demo:** qualify real healthy → contention → recovery recording through the same ingestion/worker/incident path. Add Start/Pause/Resume/Stop/Reset, unique demo runs, visible Demo labeling, original-time playback and healthy-history priming. Measure trigger-to-prediction/confirmation latency. Never force model labels or require real cluster stress. Current recorded evidence view is not this controlled demo.
+2. **Bounded long-running HPC collection:** explicit byte AND age bounds, keep recent data, promptly remove acknowledged payloads, drop oldest unsent records with visible gap/drop counts when necessary. Current finite producers guard state/spool around 256MiB and stop on budget; the publisher retains input files. Continuous rolling retention is not implemented.
+3. **Authorized coverage:** collect from every GPU in the authorized allocation, test overhead, restarts and multi-source fairness. Current demos allocate two nodes; always-on all-cluster coverage requires administrator/site-supported deployment. No SSH access grants permission to collect arbitrary other jobs. Multi-GPU model input mapping needs qualification before serving.
+4. **Model qualification:** independently evaluate causal features, completed-step adaptation, health/pause/contention discrimination and alert metrics on held-out runs; quantify collection/recording overhead. Preserve existing compatibility fixtures and version artifacts/policies explicitly.
+5. **Release and scale:** retention/rollups, storage growth/partitioning, load testing, backup/restore, CI/release gates, authentication for public UI, then approved AWS deployment. Introduce a broker/managed services only when justified by measured load and budget. External notification channels, individual user identity, incident retention/archiving and operational alert SLOs need separate implementation and validation. Remediation remains deferred.
 
 User choices: containerize application workflows when practical; use industry practices; prioritize clear, useful investigation UX; PostgreSQL/local Compose now, AWS free-tier-oriented later with demo upgrades possible. The initial Streamlit preference was superseded by approval to improve the product UI; React is now the primary investigation console, Streamlit remains supported.
 
@@ -160,6 +164,7 @@ Suggested continuation instruction:
 - November 30: completed-step collection/storage/publishing and per-rank console evidence; last earlier checkpoint `a2d76ac`.
 - November 30: saved-model verification, leased PostgreSQL inference worker and versioned predictions/read API in `d9231a9`; classification console panel in `4936f30`.
 - November 30: bounded source health timelines, sustained detection/recovery evidence, aligned chart bands and node/time drill-down in `5649b73`; 164 Python/12 browser tests passing.
+- November 30: durable incident lifecycle, ordered audit events, five/ten-minute model context, operator acknowledgement and incident console; 170 Python/14 browser tests passing. Committed in `fb78523` (backend) and `79604c7` (console).
 - November 30: portable project handoff and repository instruction to update it after each feature. This documentation commit follows the three implementation commits above; all are local until separately pushed or transferred.
 
 Detailed sources: [implementation plan](implementation-plan.md), [backlog](implementation-backlog.md), [product direction and Aria research](product-direction.md), [development](development.md), [ingestion and worker](ingestion.md), [contracts](contracts.md), [React console](console.md), [Streamlit and migrations](monitoring.md), [HPC demo](hpc-demo.md), [model documentation](../model/README.md). Earlier checkpoint paragraphs in detailed runbooks are history; the current summary here and current code determine present status.

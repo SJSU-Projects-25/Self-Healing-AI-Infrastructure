@@ -167,3 +167,32 @@ Stop the worker before downgrading schema. Downgrading revision 0005 removes der
 ### Window-scoped health evidence
 
 The protected `GET /api/v1/runs/{run_id}/health` endpoint projects saved predictions into bounded source timelines and sustained detections. It accepts `start`, `end`, optional `node_id` and `gpu_index`, selects the current registered model, and returns its version and prediction snapshot. It does not change predictions or insert incidents. Five seconds of contiguous abnormal outputs qualifies a detection; five subsequent contiguous healthy seconds establishes observed recovery. Missing outputs, time gaps and collector session boundaries interrupt evidence. UI policy `sustained-v1` is experimental and notifications remain disabled. See [the console behavior and limitations](console.md) before treating counts as incidents or live alerts.
+
+## Durable incidents and local acknowledgement
+
+Migration **`0006_incident_lifecycle`** adds incident cursors, per-source stream state, stable incident records and ordered audit events. The separate `incidents` service runs `python -m lens.incident_worker` using the API image (no model load), with a 192MiB/0.5CPU configured container limit. The `worker` profile enables both inference and incident processing; when specifying service names, include `incidents` explicitly. New and already-stored predictions are consumed in bounded 500-record transactions. A locked run/model/policy cursor, stream updates, incident changes and events commit together. Rolled-back work is retried; committed checkpoints and deterministic identities prevent duplicate confirmations after restart. Discovery/backfill runs automatically; prediction records are not rewritten.
+
+Policy `incident-v1` is experimental. The first abnormal output creates a suspicion. Five seconds and at least three contiguous same-state abnormal outputs confirm it; at least five contiguous healthy seconds confirm recovery. Short healthy interruptions of a confirmed fault stay within its incident. Gaps over 1.5s, unknown outputs and collector changes interrupt evidence; they cannot recover a fault. Silence marks confirmed evidence stale after ten seconds, and dismisses unconfirmed suspicion. Delayed but measurement-contiguous evidence can subsequently recover a stale incident; a measurement gap starts independent evidence. Late/out-of-order predictions never rewrite prior lifecycle transitions. Stale sweeping waits until the run/model cursor has no committed prediction backlog. Five/ten-minute model context at confirmation and recovery is stored with its input snapshot, counts and observed span; partial history and unknown inputs remain explicit.
+
+Read endpoints use the existing reader credential:
+
+- `GET /api/v1/runs/{run_id}/incidents?start=...&end=...` accepts node/GPU filters and `limit` 1–100 (default 50), returns counts, truncation and pending prediction count. A ≤24-hour window applies to recovered/dismissed incidents; unresolved suspected/confirmed/stale incidents remain visible even when their last evidence predates the window. A future incident whose first observation follows the window is excluded.
+- `GET /api/v1/runs/{run_id}/incidents/{id}` returns persisted evidence plus the latest 100 ordered audit events and exact total/truncation metadata.
+- `POST /api/v1/runs/{run_id}/incidents/{id}/acknowledge` requires a separate **operate** credential. Acknowledgement is idempotent, records the credential ID/time and one audit event, and does not change health status. Operator tokens cannot ingest or read; publisher/reader tokens cannot acknowledge.
+
+Provision the optional local operator capability after migration, keeping existing secrets:
+
+```bash
+export LOCAL_UID="$(id -u)" LOCAL_GID="$(id -g)"
+docker compose -p lens-local-ingestion run --rm --no-deps \
+  --volume "$PWD/secrets:/output" api lens-admin create-operator \
+  --name "local incident review" --cluster-id sjsu --token-file /output/operator_token
+docker compose -p lens-local-ingestion --profile worker --profile console \
+  -f compose.yaml -f compose.operator.yaml up --build -d --wait api worker incidents console
+```
+
+Skip credential creation when it already exists. Without the optional override, incident reads work and acknowledgement is disabled in the UI. The override mounts the operator token only in the console server; neither token reaches the browser. The BFF permits only the fixed acknowledgement route and requires the same local origin, rejecting cross-origin requests and arbitrary writes. This is a local service credential, not individual end-user authentication. The database persists the credential ID responsible for review. Use the same cluster ID as the reader and uploaded runs. Compose/operator files do not expose another network port.
+
+For an existing stack, take a private `pg_dump`, stop API, inference and incident workers, build the updated images, explicitly run migration, then restart the selected services; include `compose.demo.yaml` if retaining the tunnel. Downgrading 0006 deletes derived incidents/audit history/checkpoints while preserving raw batches, steps and predictions. Operator credentials are revoked before their role is normalized for older software. Re-upgrading and processing rebuilds incidents but **cannot restore acknowledgements or original audit history**; restore the backup to preserve those. Never downgrade an application database as routine cleanup.
+
+The durable incident/event tables are the in-app alert inbox. They do not send email, Slack, webhooks or OS notifications, and do not trigger remediation. Run mode keeps replay and live evidence separate; the frontend labels old captures historical. No change to the model artifact or its experimental qualification is implied. Incident history/state retention, alert-performance validation, end-user identity and controlled demo mode remain follow-up work.

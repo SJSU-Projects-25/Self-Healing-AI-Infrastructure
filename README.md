@@ -8,7 +8,7 @@ Implementation planning: [system design](docs/implementation-plan.md) and [imple
 
 Implementation includes the locked development environment, telemetry contract, legacy replay adapter, authenticated PostgreSQL ingestion/query APIs, and a Streamlit monitoring workspace. See [local development](docs/development.md), [local API setup](docs/ingestion.md), [monitoring setup](docs/monitoring.md), and [the ingestion contract](docs/contracts.md) for setup, checks, and current capabilities.
 
-The optional [inference worker](docs/ingestion.md#asynchronous-saved-model-inference) now processes the durable batch inbox using the saved three-class model, stores versioned probabilities and eligibility reasons, and exposes them in the React console. The console also shows per-source health timelines, sustained detection/recovery evidence and aligned chart bands. The serving bundle and live input adaptation are experimental; durable incidents, notification delivery and Label 2 demo controls follow separately.
+The optional [inference worker](docs/ingestion.md#asynchronous-saved-model-inference) now processes the durable batch inbox using the saved three-class model, stores versioned probabilities and eligibility reasons, and exposes them in the React console. The console also shows per-source health timelines, sustained detection/recovery evidence and aligned chart bands. The serving bundle and live input adaptation are experimental; durable incident history, saved model context and operator-only acknowledgement are available. External notifications and Label 2 demo controls follow separately.
 
 For the temporary GPU-cluster-to-laptop path without AWS, see the [HPC HTTPS demo](docs/hpc-demo.md).
 

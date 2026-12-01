@@ -130,6 +130,8 @@ First saved-model slice: committed in `d9231a9` (backend) and `4936f30` (console
 
 ## 11 Incident state and application alerts
 
+November 30 implementation checkpoint: `0006_incident_lifecycle` and the optional incident worker now persist stable per-source incident IDs, policy/model provenance, transactional cursors/state/events, five-second confirmation/recovery, interrupted/stale/dismissed evidence, five/ten-minute model context, and operator-only acknowledgement. The console polls the durable in-app inbox and exposes transition/evidence history. Six PostgreSQL and two browser cases cover lifecycle, crash/restart, concurrency, role boundaries and UI protections; the full suite passes 170 Python/14 browser tests. Real Label 2 evidence yields two recovered incidents/six events without modifying the 3,111 model records. External notification channels, independent policy evaluation, user identity, incident retention and the controlled replay demo remain pending. This slice is committed in `fb78523` (backend) and `79604c7` (console); see [the current handoff](project-info.md).
+
 Dependencies: ordered predictions and quality state.
 
 - Commit: `fix(incidents): require causal consecutive contention evidence`.

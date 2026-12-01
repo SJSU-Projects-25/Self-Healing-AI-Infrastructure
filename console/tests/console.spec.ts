@@ -119,6 +119,29 @@ function evidence(node: string | null, start = 100, end = 150): Investigation {
 }
 
 test.beforeEach(async ({ page }) => {
+  await page.route("**/api/runs/test-capture/predictions?*", (route) =>
+    route.fulfill({
+      json: {
+        run_id: "test-capture",
+        model: null,
+        summary: {
+          sample_count: 40,
+          processed_count: 0,
+          statuses: {},
+          states: {},
+        },
+        queue: {
+          pending: 0,
+          processing: 0,
+          completed: 0,
+          failed: 0,
+          oldest_pending_seconds: null,
+        },
+        items: [],
+        next_cursor: null,
+      },
+    }),
+  );
   await page.route("**/api/runs", (route) =>
     route.fulfill({
       json: { server_time: 200, items: [run], next_cursor: null },
@@ -134,6 +157,77 @@ test.beforeEach(async ({ page }) => {
       ),
     });
   });
+});
+
+test("ML panel displays real-response probabilities and scoped eligibility without claiming incidents", async ({
+  page,
+}) => {
+  await page.route("**/api/runs/test-capture/predictions?*", (route) => {
+    const node = new URL(route.request().url()).searchParams.get("node_id");
+    return route.fulfill({
+      json: {
+        run_id: "test-capture",
+        model: {
+          model_version: "fixture-model",
+          feature_version: "fixture-features",
+          stage: "experimental",
+          alerts_enabled: false,
+        },
+        summary: {
+          sample_count: node ? 20 : 40,
+          processed_count: node ? 20 : 40,
+          statuses: { predicted: node ? 10 : 20, warming_up: node ? 10 : 20 },
+          states: { healthy: node ? 6 : 12, ib_contention: node ? 4 : 8 },
+        },
+        queue: {
+          pending: 0,
+          processing: 0,
+          failed: 0,
+          completed: 4,
+          oldest_pending_seconds: null,
+        },
+        items: [
+          {
+            sample_id: "prediction-1",
+            node_id: node || "g8",
+            gpu_index: 0,
+            measured_at: 149,
+            status: "predicted",
+            reason: null,
+            predicted_state: "ib_contention",
+            probabilities: {
+              healthy: 0.06,
+              allreduce_pause: 0,
+              ib_contention: 0.94,
+            },
+            step_source: "completed_step",
+            processed_at: 201,
+          },
+        ],
+        next_cursor: null,
+      },
+    });
+  });
+  await page.goto("/");
+  const panel = page.locator(".predictions-panel");
+  await expect(panel).toContainText("94.0%");
+  await expect(panel).toContainText("Experimental model");
+  await expect(panel).toContainText(
+    "alerts and automated actions are disabled",
+  );
+  await expect(panel).toContainText("20 / 40");
+  await page.getByLabel("Node filter").selectOption("g9");
+  await expect(panel).toContainText("10 / 20");
+  await expect(panel.locator("tbody")).toContainText("g9");
+  const refreshed = page.waitForRequest(
+    (request) =>
+      request.url().includes("/predictions?") &&
+      new URL(request.url()).searchParams.get("node_id") === "g9",
+  );
+  await page
+    .getByRole("button", { name: "Refresh telemetry", exact: true })
+    .click();
+  await refreshed;
 });
 
 test("saved captures open on measured time and evidence is inspectable by keyboard", async ({

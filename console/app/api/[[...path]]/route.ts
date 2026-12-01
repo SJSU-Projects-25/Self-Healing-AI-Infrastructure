@@ -23,7 +23,8 @@ export async function GET(
     (path.length === 1 ||
       (path.length <= 3 &&
         /^[\w.:-]{1,128}$/u.test(path[1] || "") &&
-        (path.length === 2 || ["series", "investigation"].includes(path[2]))));
+        (path.length === 2 ||
+          ["series", "investigation", "predictions"].includes(path[2]))));
   if (!allowed)
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   const allowedQuery = new Set([
@@ -35,6 +36,7 @@ export async function GET(
     "cursor",
     "max_points",
     "bins",
+    "model_version",
   ]);
   if (
     [...request.nextUrl.searchParams.keys()].some(

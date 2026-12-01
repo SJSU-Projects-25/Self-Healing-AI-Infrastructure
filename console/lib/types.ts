@@ -146,3 +146,39 @@ export type TrainingProgress = {
     max_ms: number | null;
   })[];
 };
+
+export type PredictionPage = {
+  run_id: string;
+  model: {
+    model_version: string;
+    feature_version: string;
+    stage: "experimental";
+    alerts_enabled: false;
+  } | null;
+  summary: {
+    sample_count: number;
+    processed_count: number;
+    statuses: Record<string, number>;
+    states: Record<string, number>;
+  };
+  queue: {
+    pending: number;
+    processing: number;
+    failed: number;
+    completed: number;
+    oldest_pending_seconds: number | null;
+  };
+  items: {
+    sample_id: string;
+    node_id: string;
+    gpu_index: number;
+    measured_at: number;
+    status: string;
+    reason: string | null;
+    predicted_state: string | null;
+    probabilities: Record<string, number> | null;
+    step_source: string | null;
+    processed_at: number;
+  }[];
+  next_cursor: string | null;
+};

@@ -1951,7 +1951,8 @@ td small,
   font-size: 11px;
   color: var(--muted);
 }
-.training-panel {
+.training-panel,
+.predictions-panel {
   margin: 20px 0;
 }
 .training-summary {
@@ -1989,4 +1990,33 @@ td small,
 }
 .training-table th {
   white-space: normal;
+}
+.prediction-states {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 0 20px 16px;
+}
+.prediction-states > div {
+  flex: 1 1 170px;
+  border: 1px solid #e1e8f2;
+  border-radius: 8px;
+  padding: 14px;
+}
+.prediction-states span,
+.prediction-states strong,
+.prediction-states small {
+  display: block;
+}
+.prediction-states strong {
+  font-size: 26px;
+  margin: 8px 0;
+}
+.prediction-states small {
+  color: #637b9f;
+  font-size: 11px;
+}
+.predictions-panel td {
+  max-width: 300px;
+  overflow-wrap: anywhere;
 }

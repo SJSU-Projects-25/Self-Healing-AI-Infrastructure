@@ -30,6 +30,7 @@ import type { Finding, Investigation, Run, RunPage } from "../lib/types";
 import { ActivityMap, sourceColor, sourceName, Timeline } from "./charts";
 import { Inventory, memoryCapacity } from "./inventory";
 import { TrainingPanel } from "./training";
+import { PredictionsPanel } from "./predictions";
 
 type View = "overview" | "jobs" | "coverage";
 type Window = [number, number];
@@ -961,6 +962,13 @@ export default function Console() {
                                   </div>
                                 </section>
                               </div>
+                              <PredictionsPanel
+                                revision={revision}
+                                runId={selected}
+                                start={current.start}
+                                end={current.end}
+                                node={node}
+                              />
                               <TrainingPanel
                                 data={current.training}
                                 start={current.start}

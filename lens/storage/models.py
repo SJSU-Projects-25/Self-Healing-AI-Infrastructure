@@ -68,6 +68,8 @@ class Run(Base):
     last_progress_order: Mapped[int] = mapped_column(BigInteger, server_default="0")
     progress_count: Mapped[int] = mapped_column(BigInteger, server_default="0")
     training_sources: Mapped[list[dict]] = mapped_column(JSONB, server_default="[]")
+    inference_token: Mapped[UUID | None] = mapped_column(Uuid)
+    inference_lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     first_measurement_at: Mapped[float | None] = mapped_column(Float)
     last_measurement_at: Mapped[float | None] = mapped_column(Float)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -106,6 +108,11 @@ class BatchRecord(Base):
     payload_hash: Mapped[str] = mapped_column(String(64))
     payload: Mapped[dict] = mapped_column(JSONB)
     processing_status: Mapped[str] = mapped_column(String(16), server_default="pending")
+    processing_attempts: Mapped[int] = mapped_column(Integer, server_default="0")
+    processing_error: Mapped[str | None] = mapped_column(String(64))
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    processing_model_version: Mapped[str | None] = mapped_column(String(128))
     received_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -200,3 +207,55 @@ class TrainingStepRecord(Base):
     items_processed: Mapped[int] = mapped_column(Integer)
     timing_method: Mapped[str] = mapped_column(String(40))
     quality: Mapped[str] = mapped_column(String(24))
+
+
+class InferenceModel(Base):
+    __tablename__ = "inference_models"
+
+    model_version: Mapped[str] = mapped_column(String(128), primary_key=True)
+    feature_version: Mapped[str] = mapped_column(String(128))
+    manifest_hash: Mapped[str] = mapped_column(String(64))
+    manifest: Mapped[dict] = mapped_column(JSONB)
+    registered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class PredictionRecord(Base):
+    __tablename__ = "predictions"
+    __table_args__ = (
+        Index("ix_predictions_run_time", "run_pk", "measured_at", "sample_id"),
+        Index(
+            "ix_predictions_stream_time",
+            "run_pk",
+            "node_id",
+            "gpu_index",
+            "collector_session_id",
+            "measured_at",
+        ),
+    )
+
+    run_pk: Mapped[UUID] = mapped_column(
+        ForeignKey("runs.id", ondelete="RESTRICT"), primary_key=True
+    )
+    sample_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    model_version: Mapped[str] = mapped_column(
+        ForeignKey("inference_models.model_version", ondelete="RESTRICT"), primary_key=True
+    )
+    first_batch_id: Mapped[UUID] = mapped_column(ForeignKey("batches.id", ondelete="RESTRICT"))
+    feature_version: Mapped[str] = mapped_column(String(128))
+    ingest_order: Mapped[int] = mapped_column(BigInteger, Identity())
+    collector_session_id: Mapped[str] = mapped_column(String(128))
+    node_id: Mapped[str] = mapped_column(String(128))
+    gpu_index: Mapped[int] = mapped_column(Integer)
+    measured_at: Mapped[float] = mapped_column(Float)
+    status: Mapped[str] = mapped_column(String(32))
+    reason: Mapped[str | None] = mapped_column(String(64))
+    predicted_state: Mapped[str | None] = mapped_column(String(32))
+    probabilities: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    step_source: Mapped[str | None] = mapped_column(String(32))
+    step_observed_at: Mapped[float | None] = mapped_column(Float)
+    context_start: Mapped[float | None] = mapped_column(Float)
+    processed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

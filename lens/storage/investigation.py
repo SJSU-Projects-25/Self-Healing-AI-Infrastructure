@@ -289,7 +289,7 @@ def investigate(engine, cluster_id, run_id, *, start, end, node_id=None, gpu_ind
                 "title": "No configured observation threshold was crossed",
                 "detail": "The selected signals did not trigger these inspection rules. This does not establish workload health or efficiency.",
                 "evidence": [
-                    "Rules inspect low activity and aligned peer spread; no model or incident engine is active."
+                    "These activity/spread rules are independent of saved-model classifications; incident alerts are not enabled."
                 ],
                 "next_steps": [
                     "Inspect the per-node timeline and verify instrumentation coverage before drawing a conclusion."

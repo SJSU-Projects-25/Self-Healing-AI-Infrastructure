@@ -2,7 +2,7 @@ from sqlalchemy import Engine, create_engine
 
 from lens.settings import Settings
 
-SCHEMA_REVISION = "0004_training_progress"
+SCHEMA_REVISION = "0005_inference_worker"
 
 
 def make_engine(settings: Settings) -> Engine:

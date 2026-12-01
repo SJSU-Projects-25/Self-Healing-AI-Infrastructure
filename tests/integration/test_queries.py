@@ -285,7 +285,20 @@ def test_conflicting_historical_samples_abort_backfill_without_losing_batches(
     seed(database, publisher, batch_payload)
     with database.begin() as connection:
         command.downgrade(migration_config(connection), "0001_ingestion")
-        row = connection.execute(select(BatchRecord.__table__)).mappings().one()
+        # Read only columns that exist at the historical revision under test.
+        row = (
+            connection.execute(
+                select(
+                    BatchRecord.run_pk,
+                    BatchRecord.publisher_id,
+                    BatchRecord.producer_id,
+                    BatchRecord.producer_session_id,
+                    BatchRecord.payload,
+                )
+            )
+            .mappings()
+            .one()
+        )
         changed = deepcopy(row["payload"])
         changed["samples"][0]["gpu_util_pct"] = 5.0
         bad_id = connection.scalar(

@@ -66,6 +66,25 @@ services:
       retries: 15
     restart: unless-stopped
 
+  worker:
+    profiles: ["worker"]
+    image: lens-worker:local
+    build:
+      context: .
+      dockerfile: containers/Dockerfile.worker
+    user: "${LOCAL_UID:?Set LOCAL_UID to your user ID}:${LOCAL_GID:?Set LOCAL_GID to your group ID}"
+    environment:
+      LENS_DATABASE_URL_FILE: /run/secrets/database_url
+    secrets:
+      - database_url
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    init: true
+    restart: unless-stopped
+    mem_limit: 768m
+    cpus: 1.0
+
   migrate:
     image: lens-api:local
     build:

@@ -1,0 +1,14 @@
+FROM ghcr.io/astral-sh/uv:0.7.12@sha256:4faec156e35a5f345d57804d8858c6ba1cf6352ce5f4bffc11b7fdebdef46a38 AS uv
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
+COPY --from=uv /uv /usr/local/bin/uv
+ENV PATH="/app/.venv/bin:$PATH" UV_LINK_MODE=copy PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
+    OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --extra api --extra inference --no-dev --no-install-project
+COPY lens ./lens
+COPY model/health_monitor.py model/train_health.py model/train_label2.py model/health_random_forest.joblib model/health_metrics.json model/serving-manifest.json ./model/
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --extra api --extra inference --no-dev \
+    && useradd --create-home --uid 10001 lens
+USER lens
+CMD ["python", "-m", "lens.worker"]

@@ -15,6 +15,8 @@ from lens.storage.database import make_engine
 from lens.storage.ingestion import BatchStore
 from lens.storage.models import (
     BatchRecord,
+    InferenceModel,
+    PredictionRecord,
     PublisherCredential,
     Run,
     SampleRecord,
@@ -56,7 +58,15 @@ def migrated_engine(database_url):
 def database(migrated_engine):
     def clear():
         with migrated_engine.begin() as connection:
-            for model in (TrainingStepRecord, SampleRecord, BatchRecord, Run, PublisherCredential):
+            for model in (
+                PredictionRecord,
+                TrainingStepRecord,
+                SampleRecord,
+                BatchRecord,
+                Run,
+                PublisherCredential,
+                InferenceModel,
+            ):
                 connection.execute(delete(model))
 
     clear()

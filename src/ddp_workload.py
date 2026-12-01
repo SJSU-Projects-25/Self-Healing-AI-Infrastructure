@@ -16,6 +16,9 @@ Usage (launched via srun in submit_poc.sh — do not run directly):
 import argparse
 import os
 import time
+from contextlib import nullcontext
+
+from training_progress import ProgressRecorder
 
 import torch
 import torch.distributed as dist
@@ -120,18 +123,29 @@ def train(args):
 
     print(f"[rank {rank}] Starting training loop (batch={batch_size}, epochs={args.epochs})")
 
+    recorder = None
+    if args.progress_dir:
+        recorder = ProgressRecorder(
+            args.progress_dir, job_id=os.environ.get("SLURM_JOB_ID", "local"),
+            session_id=args.training_session_id, rank=rank, world_size=world_size,
+            device_index=local_rank, synchronize=lambda: torch.cuda.synchronize(device),
+            warmup_steps=args.progress_warmup_steps,
+        )
+
     while epoch < args.epochs:
         epoch += 1
 
-        # Generate a random batch on GPU directly — maximizes GPU compute
-        inputs  = torch.randn(batch_size, 3, image_size, image_size, device=device)
-        targets = torch.randint(0, num_classes, (batch_size,), device=device)
+        timer = recorder.step(step + 1, batch_size) if recorder else nullcontext()
+        with timer:
+            # Time synthetic input generation through completed optimizer work.
+            inputs  = torch.randn(batch_size, 3, image_size, image_size, device=device)
+            targets = torch.randint(0, num_classes, (batch_size,), device=device)
 
-        optimizer.zero_grad(set_to_none=True)
-        outputs = model(inputs)
-        loss    = criterion(outputs, targets)
-        loss.backward()       # triggers NCCL all-reduce across nodes
-        optimizer.step()
+            optimizer.zero_grad(set_to_none=True)
+            outputs = model(inputs)
+            loss    = criterion(outputs, targets)
+            loss.backward()       # triggers NCCL all-reduce across nodes
+            optimizer.step()
 
         step += 1
         elapsed = time.time() - start
@@ -148,6 +162,8 @@ def train(args):
     if rank == 0:
         print(f"[rank 0] Training complete. Total steps: {step}  Time: {time.time()-start:.1f}s")
 
+    if recorder:
+        recorder.close()
     teardown_ddp()
 
 
@@ -159,6 +175,9 @@ def parse_args():
     p.add_argument("--batch-size",  type=int,   default=64,       help="Per-GPU batch size")
     p.add_argument("--master-addr", type=str,   default="localhost", help="Master node hostname for the training job")
     p.add_argument("--master-port", type=int,   default=29500,    help="Master port for the training job")
+    p.add_argument("--progress-dir", help="Opt in to synchronized per-rank step records")
+    p.add_argument("--training-session-id", default=os.environ.get("LENS_TRAINING_SESSION_ID", ""))
+    p.add_argument("--progress-warmup-steps", type=int, default=5)
     return p.parse_args()
 
 

@@ -9,6 +9,7 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --extra api --ext
 COPY lens ./lens
 COPY model/health_monitor.py model/train_health.py model/train_label2.py model/health_random_forest.joblib model/health_metrics.json model/serving-manifest.json ./model/
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --extra api --extra inference --no-dev \
+    && chmod -R a+rX lens model \
     && useradd --create-home --uid 10001 lens
 USER lens
 CMD ["python", "-m", "lens.worker"]

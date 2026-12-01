@@ -14,4 +14,5 @@ echo "Slurm job: $job; dashboard run: hpc-demo-$job"
 echo "Two GPUs, three-minute allocation limit; Ctrl-C stops forwarding, not Slurm."
 python -u "$root/scripts/run_demo_gateway.py" --root "$root" --job-id "$job" \
     --endpoint "$endpoint" --nodes "${LENS_DEMO_NODES:-2}" --max-seconds 240 \
+    --with-training-progress \
     --schema-version "${LENS_DEMO_SCHEMA:-telemetry-v2}"

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from lens.collection import BatchProducer
 from lens.contracts import parse_batch
+from lens.progress_collection import ProgressProducer
 from lens.publisher import DeliveryError, Publisher, exclusive_state
 
 
@@ -19,6 +20,7 @@ def main():
     parser.add_argument("--nodes", type=int, default=2)
     parser.add_argument("--endpoint", required=True)
     parser.add_argument("--max-seconds", type=int, default=240)
+    parser.add_argument("--with-training-progress", action="store_true")
     parser.add_argument(
         "--schema-version", choices=("telemetry-v1", "telemetry-v2"), default="telemetry-v1"
     )
@@ -45,7 +47,11 @@ def main():
         return 1
     # The provided submission script requests one P100 per node (physical index 0).
     sources = [{"node_id": node, "gpu_index": 0} for node in nodes]
-    with exclusive_state(state / "producer.db"), exclusive_state(state / "publisher.db"):
+    with (
+        exclusive_state(state / "producer.db"),
+        exclusive_state(state / "publisher.db"),
+        exclusive_state(state / "progress.db"),
+    ):
         producer = BatchProducer(
             state / "producer.db",
             output,
@@ -56,6 +62,23 @@ def main():
             schema_version=args.schema_version,
         )
         publisher = Publisher(args.endpoint, args.root / "publisher_token", state / "publisher.db")
+        progress = None
+        if args.with_training_progress:
+            progress = ProgressProducer(
+                state / "progress.db",
+                run / "progress_batches",
+                cluster_id="sjsu",
+                run_id="hpc-demo-" + args.job_id,
+                job_id=args.job_id,
+                training_session_id=(run / "training_session_id").read_text().strip(),
+                expected_ranks=[
+                    {
+                        "rank": int(path.name.removeprefix("source_")),
+                        "node_id": path.read_text().strip(),
+                    }
+                    for path in source_files
+                ],
+            )
         try:
             while time.monotonic() < deadline:
                 done = len(list(run.glob("COMPLETE_*"))) == args.nodes
@@ -67,8 +90,18 @@ def main():
                         if count < 200 or not done:
                             break
                 producer.produce(final=done)
+                if progress:
+                    for path in sorted(run.glob("steps_*.jsonl")):
+                        while True:
+                            count = progress.read_file(path, final=done)
+                            if count < 500 or not done:
+                                break
+                    progress.produce(final=done)
                 pending = False
-                for path in sorted(output.glob("batch_*.json")):
+                paths = sorted(output.glob("batch_*.json")) + sorted(
+                    (run / "progress_batches").glob("batch_*.json")
+                )
+                for path in paths:
                     batch = parse_batch(path.read_bytes())
                     try:
                         status = publisher.deliver(batch)
@@ -77,7 +110,12 @@ def main():
                                 json.dumps(
                                     {
                                         "batch": batch.batch_sequence,
-                                        "samples": len(batch.samples),
+                                        "samples": len(batch.samples)
+                                        if hasattr(batch, "samples")
+                                        else 0,
+                                        "steps": len(batch.events)
+                                        if hasattr(batch, "events")
+                                        else 0,
                                         "status": status,
                                     }
                                 ),
@@ -112,6 +150,8 @@ def main():
         finally:
             publisher.close()
             producer.close()
+            if progress:
+                progress.close()
     print("Demo deadline reached; inputs and local delivery state retained", file=sys.stderr)
     return 75
 

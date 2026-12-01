@@ -13,6 +13,8 @@ set -euo pipefail
 root="$LENS_DEMO_ROOT"
 out="$root/results/$SLURM_JOB_ID"
 mkdir -p "$out"
+export LENS_TRAINING_SESSION_ID="demo-${SLURM_JOB_ID}-${SLURM_RESTART_COUNT:-0}"
+printf '%s\n' "$LENS_TRAINING_SESSION_ID" > "$out/training_session_id"
 master="$(scontrol show hostnames "$SLURM_NODELIST" | head -1)"
 port="$((20000 + SLURM_JOB_ID % 20000))"
 srun bash "$root/scripts/run_hpc_demo_node.sh" "$root" "$out" "$master" "$port"

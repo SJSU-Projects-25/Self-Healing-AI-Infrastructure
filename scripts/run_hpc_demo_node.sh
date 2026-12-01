@@ -31,6 +31,7 @@ set +e
 timeout --signal=TERM --kill-after=10s 90s \
     python -u "$root/src/ddp_workload.py" --batch-size 16 --epochs 100000 \
     --master-addr "$master" --master-port "$port" \
+    --progress-dir "$out" --training-session-id "$LENS_TRAINING_SESSION_ID" \
     > "$out/training_${node}.log" 2>&1
 workload_result=$?
 set -e

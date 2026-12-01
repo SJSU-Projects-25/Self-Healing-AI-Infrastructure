@@ -7,7 +7,7 @@ Two Slurm GPU nodes: training + CSV poller
   -> shared per-run directory
   -> finite login-node batcher + publisher
   -> Cloudflare Quick Tunnel HTTPS
-  -> local FastAPI -> PostgreSQL -> local Streamlit
+  -> local FastAPI -> PostgreSQL -> local React console / Streamlit
 ```
 
 ## Verified branch state
@@ -20,7 +20,7 @@ Follow [monitoring setup](monitoring.md) for database secrets and the separate p
 
 ```bash
 export LOCAL_UID="$(id -u)" LOCAL_GID="$(id -g)"
-docker compose -p lens-local-ingestion --profile dashboard up -d --wait dashboard
+docker compose -p lens-local-ingestion --profile dashboard --profile console up -d --wait dashboard console
 docker compose -p lens-local-ingestion -f compose.yaml -f compose.demo.yaml up -d --no-deps tunnel
 docker compose -p lens-local-ingestion -f compose.yaml -f compose.demo.yaml logs tunnel
 ```
@@ -41,8 +41,8 @@ Do not use `--remove-orphans` in another Compose command while relying on the tu
 
 Use your own private demo directory, referred to as `$DEMO_ROOT` below. Upload these source files, preserving their relative paths:
 
-- `lens/__init__.py`, `lens/contracts/`, `lens/replay.py`, `lens/collection.py`, `lens/publisher.py`;
-- `src/telemetry_poller.py` and `src/ddp_workload.py`;
+- `lens/__init__.py`, `lens/contracts/`, `lens/replay.py`, `lens/collection.py`, `lens/progress_collection.py`, `lens/publisher.py`;
+- `src/telemetry_poller.py`, `src/ddp_workload.py`, and `src/training_progress.py`;
 - `scripts/start_hpc_demo.sh`, `scripts/submit_hpc_demo.sh`, `scripts/run_hpc_demo_node.sh`, `scripts/run_demo_gateway.py`.
 
 The login-side Python must be 3.11 with Pydantic 2. The verified site environment was `/fs/atipa/app/rl9.x/python3/3.11.7/bin/activate`, providing Python 3.11.13, Pydantic 2.10.6, and PyTorch 2.6.0+cu124. Workers run only the existing collector and PyTorch workload. No worker package installation or network changes are required.
@@ -92,7 +92,30 @@ Run these on the laptop with a private publisher credential scoped to the suppli
 
 Legacy `health-v1` batches can be forwarded with explicit cluster/job/GPU flags only after their writer stops (`--once`). They retain replay mode and historical alignment warnings. Watching Madhu's non-atomic legacy JSON outputs directly is deliberately unsupported. Use the new batcher for live delivery.
 
+## Completed-step recording
+
+The updated demo explicitly enables synchronized per-rank progress. Migrate/restart the API at `0004_training_progress` before uploading these sources or launching the new wrapper. The submission script supplies one shared `LENS_TRAINING_SESSION_ID` to all ranks. The workload writes `steps_<session>_rank_<rank>.jsonl` beside the CSV files; the gateway forwards progress batches from a separate `progress_batches/` directory using its own local `progress.db` journal and the existing publisher receipt ledger. It also continues forwarding telemetry-v2 batches. Previously uploaded demo directories keep their previous behavior.
+
+For a separate workload, opt in with `--progress-dir` and a new `--training-session-id` on the checked-in DDP workload, or use the standard-library `ProgressRecorder` around completed iterations in your workload. All ranks must use the same new session ID, correct rank/world size and declared node placement. Existing regular workload invocations remain uninstrumented. The recorder refuses to append under an existing session/rank file; do not reuse it after a restart.
+
+The measured interval includes synthetic input generation, forward/backward and optimizer work. The recorder drains prior GPU work before starting and waits for device completion before writing each event. PyTorch documents that [`torch.cuda.synchronize`](https://docs.pytorch.org/docs/stable/generated/torch.cuda.synchronize.html) waits for kernels in all streams on the device. This makes completion timing explicit but can perturb performance; overhead has not been quantified and this method does not isolate collective time. The first five steps per rank are warmup by default. A failed or interrupted iteration emits no completion event. Small line-buffered JSON writes occur after the measured interval; missing records cannot be reconstructed from lifetime averages.
+
+For a stopped recording outside the gateway, create a private manifest with `cluster_id`, `run_id`, `job_id`, `training_session_id`, `mode`, and `expected_ranks` (objects with `rank` and `node_id`). Then run:
+
+```bash
+uv run --locked python -m lens.progress_collection \
+  --run-dir /path/to/stopped/run --manifest /path/to/progress-manifest.json \
+  --output-dir spool/progress/batches --state spool/progress/producer.db --once
+uv run --locked lens-publish --input spool/progress/batches \
+  --endpoint http://127.0.0.1:8000/api/v1/batches --token-file secrets/publisher_token \
+  --state spool/progress/publisher.db --once
+```
+
+SQLite state belongs on local disk; keep the raw files and closed outbox for recovery. The incremental reader waits for newlines, rejects changed/truncated sources and mismatched jobs/sessions/placements, and checks a 256 MiB demo state budget. Finalization rejects an incomplete trailing record rather than acknowledging it as a completed step. Keep publisher output directories separate for poller and progress producers. A killed writer may omit the interrupted step; counts describe recorded completions, not proof of complete workload coverage.
+
 ## Validation and current limitations
+
+Completed-step validation: Slurm job `177015` used the updated private directory `~/lens_demo_progress_20261130_1`, completed successfully in 2 minutes 21 seconds on `g2.hpc.coe` and `g4.hpc.coe`, and released its allocation. It delivered 558 poller samples and 1,852 distinct completed-step events (926/rank) through the existing approved HTTPS tunnel. Ten warmup events were excluded; no events were flagged for local clock discontinuity. Pooled steady P95 was 92.1 ms. The stored event-ID set exactly matches both raw JSONL files; archive, count summary and reconciliation are in ignored `spool/hpc-demo-177015/`. This validates collection/delivery and observed timings, not overhead, cross-host clock accuracy, a slowdown baseline or network root cause. No replacement for Madhu's missing canonical instrumented workload was introduced.
 
 Verified live run: Slurm job `176952` completed on `g2.hpc.coe` and `g4.hpc.coe` in 2 minutes 22 seconds. Each source CSV contained 278 measurements; 556 distinct sample IDs were emitted in 29 batches, including the final partial batch, and stored through the public HTTPS route. GPU utilization ranged from 0 to 100%; IB wait counters were present. Restarting the completed gateway reused its state without creating another batch or sample. The run artifacts and count reconciliation are retained locally under ignored `spool/hpc-demo-176952/`. No GPUs remain allocated by that completed job.
 

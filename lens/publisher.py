@@ -191,7 +191,12 @@ def main(argv=None):
                                     {
                                         "batch": path.name,
                                         "run_id": batch.run_id,
-                                        "samples": len(batch.samples),
+                                        "samples": len(batch.samples)
+                                        if hasattr(batch, "samples")
+                                        else 0,
+                                        "steps": len(batch.events)
+                                        if hasattr(batch, "events")
+                                        else 0,
                                         "status": status,
                                     }
                                 ),

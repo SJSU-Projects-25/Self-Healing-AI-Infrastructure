@@ -30,6 +30,7 @@ import type { Finding, Investigation, Run, RunPage } from "../lib/types";
 import { ActivityMap, sourceColor, sourceName, Timeline } from "./charts";
 import { Inventory, memoryCapacity } from "./inventory";
 import { TrainingPanel } from "./training";
+import { IncidentPanel } from "./incidents";
 import { PredictionsPanel } from "./predictions";
 import { HealthPanel, useHealth } from "./health";
 
@@ -973,6 +974,17 @@ export default function Console() {
                                   </div>
                                 </section>
                               </div>
+                              <IncidentPanel
+                                runId={selected}
+                                start={current.start}
+                                end={current.end}
+                                node={node}
+                                revision={revision}
+                                onSelect={(value, a, b) => {
+                                  setNode(value);
+                                  zoom(a, b);
+                                }}
+                              />
                               <PredictionsPanel
                                 revision={revision}
                                 runId={selected}

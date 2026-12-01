@@ -219,3 +219,55 @@ export type HealthView = {
   detections_truncated: boolean;
   notifications_enabled: false;
 };
+
+export type Incident = {
+  id: string;
+  model_version: string;
+  policy_version: string;
+  node_id: string;
+  gpu_index: number;
+  fault: "ib_contention" | "allreduce_pause";
+  status: "suspected" | "confirmed" | "recovered" | "stale" | "dismissed";
+  first_at: number;
+  last_at: number;
+  last_abnormal_at: number;
+  confirmed_at: number | null;
+  recovered_at: number | null;
+  evidence: {
+    abnormal_observations: number;
+    step_sources: string[];
+    confirmation_context?: {
+      windows: {
+        seconds: number;
+        observations: number;
+        observed_span_seconds: number;
+        states: Record<string, number>;
+        statuses?: Record<string, number>;
+      }[];
+    };
+  };
+  acknowledged_at: number | null;
+};
+export type IncidentPage = {
+  run_id: string;
+  mode: "live" | "replay";
+  server_time: number;
+  items: Incident[];
+  counts: Record<string, number>;
+  total: number;
+  truncated: boolean;
+  pending_predictions: number;
+  can_acknowledge?: boolean;
+};
+export type IncidentDetail = {
+  incident: Incident;
+  events: {
+    id: string;
+    kind: string;
+    measured_at: number;
+    recorded_at: number;
+    detail: { reason: string };
+  }[];
+  event_count: number;
+  events_truncated: boolean;
+};

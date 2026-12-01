@@ -119,6 +119,21 @@ function evidence(node: string | null, start = 100, end = 150): Investigation {
 }
 
 test.beforeEach(async ({ page }) => {
+  await page.route("**/api/runs/test-capture/incidents?*", (route) =>
+    route.fulfill({
+      json: {
+        run_id: "test-capture",
+        mode: "live",
+        server_time: 200,
+        items: [],
+        counts: {},
+        total: 0,
+        truncated: false,
+        pending_predictions: 0,
+        can_acknowledge: false,
+      },
+    }),
+  );
   await page.route("**/api/runs/test-capture/health?*", (route) => {
     const params = new URL(route.request().url()).searchParams;
     const node = params.get("node_id");
@@ -657,4 +672,139 @@ test("failed model health reads remain unknown instead of healthy", async ({
       exact: true,
     }),
   ).toHaveCount(0);
+});
+
+test("durable incident history shows context and acknowledgement without resolving health", async ({
+  page,
+}) => {
+  let acknowledged = false;
+  const item = {
+    id: "10000000-0000-4000-8000-000000000001",
+    model_version: "fixture-model",
+    policy_version: "incident-v1",
+    node_id: "g8",
+    gpu_index: 0,
+    fault: "ib_contention",
+    status: "recovered",
+    first_at: 110,
+    last_at: 140,
+    last_abnormal_at: 130,
+    confirmed_at: 115,
+    recovered_at: 140,
+    evidence: {
+      abnormal_observations: 40,
+      step_sources: ["legacy_replay_proxy"],
+      confirmation_context: {
+        windows: [
+          {
+            seconds: 300,
+            observations: 30,
+            observed_span_seconds: 15,
+            states: { healthy: 19, ib_contention: 11 },
+          },
+          {
+            seconds: 600,
+            observations: 30,
+            observed_span_seconds: 15,
+            states: { healthy: 19, ib_contention: 11 },
+          },
+        ],
+      },
+    },
+    acknowledged_at: null,
+  };
+  await page.route("**/api/runs/test-capture/incidents?*", (route) =>
+    route.fulfill({
+      json: {
+        run_id: "test-capture",
+        mode: "replay",
+        server_time: 200,
+        items: [{ ...item, acknowledged_at: acknowledged ? 200 : null }],
+        counts: { recovered: 1 },
+        total: 1,
+        truncated: false,
+        pending_predictions: 0,
+        can_acknowledge: true,
+      },
+    }),
+  );
+  await page.route(
+    "**/api/runs/test-capture/incidents/10000000-0000-4000-8000-000000000001",
+    (route) =>
+      route.fulfill({
+        json: {
+          incident: item,
+          event_count: 3,
+          events_truncated: false,
+          events: [
+            {
+              id: "event-1",
+              kind: "confirmed",
+              measured_at: 115,
+              recorded_at: 200,
+              detail: { reason: "sustained_abnormal_evidence" },
+            },
+          ],
+        },
+      }),
+  );
+  await page.route(
+    "**/api/runs/test-capture/incidents/*/acknowledge",
+    (route) => {
+      expect(route.request().method()).toBe("POST");
+      expect(route.request().headers().authorization).toBeUndefined();
+      acknowledged = true;
+      return route.fulfill({ json: { acknowledged: true } });
+    },
+  );
+  await page.goto("/");
+  const panel = page.getByRole("region", { name: "Persistent incidents" });
+  await expect(panel).toContainText(
+    "Historical incidents, not current cluster alerts",
+  );
+  await panel
+    .getByRole("button", { name: "Transition history", exact: true })
+    .click();
+  await expect(panel).toContainText(
+    "Preceding 5 minutes: 30 observations, 15.0s observed span (partial history)",
+  );
+  await expect(panel).toContainText("Preceding 10 minutes");
+  await expect(panel).toContainText("sustained abnormal evidence");
+  await panel.getByRole("button", { name: "Acknowledge", exact: true }).click();
+  await expect(
+    panel.getByRole("button", { name: "Acknowledged", exact: true }),
+  ).toBeDisabled();
+  await expect(panel.locator(".incident-status")).toHaveText("recovered");
+  await page.reload();
+  await expect(
+    panel.getByRole("button", { name: "Acknowledged", exact: true }),
+  ).toBeDisabled();
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBeTruthy();
+});
+
+test("local acknowledgement proxy rejects cross-origin and unknown writes", async ({
+  request,
+}) => {
+  const path =
+    "/api/runs/test-capture/incidents/10000000-0000-4000-8000-000000000001/acknowledge";
+  expect(
+    (
+      await request.post(path, {
+        headers: { Origin: "https://untrusted.example" },
+      })
+    ).status(),
+  ).toBe(403);
+  expect((await request.post(path)).status()).toBe(403);
+  expect(
+    (
+      await request.post("/api/runs/test-capture/delete", {
+        headers: { Origin: "http://127.0.0.1:3000" },
+      })
+    ).status(),
+  ).toBe(404);
 });

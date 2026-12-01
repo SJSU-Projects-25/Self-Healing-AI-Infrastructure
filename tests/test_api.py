@@ -84,10 +84,15 @@ def test_openapi_includes_contract_and_bearer_auth(client):
     endpoint = spec["paths"]["/api/v1/batches"]["post"]
     schema = endpoint["requestBody"]["content"]["application/json"]["schema"]
     assert schema["discriminator"]["propertyName"] == "schema_version"
-    assert set(schema["discriminator"]["mapping"]) == {"telemetry-v1", "telemetry-v2"}
+    assert set(schema["discriminator"]["mapping"]) == {
+        "telemetry-v1",
+        "telemetry-v2",
+        "training-progress-v1",
+    }
     assert {item["$ref"].rsplit("/", 1)[-1] for item in schema["oneOf"]} == {
         "TelemetryBatch",
         "TelemetryBatchV2",
+        "TrainingProgressBatch",
     }
     assert endpoint["security"] == [{"HTTPBearer": []}]
 

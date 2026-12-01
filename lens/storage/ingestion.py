@@ -9,10 +9,11 @@ from uuid import UUID
 from sqlalchemy import Engine, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 
-from lens.contracts import BatchReceipt, TelemetryBatch
+from lens.contracts import BatchReceipt, TelemetryBatch, TrainingProgressBatch
 from lens.storage.database import SCHEMA_REVISION
 from lens.storage.errors import IngestionConflict
 from lens.storage.models import BatchRecord, PublisherCredential, Run
+from lens.storage.progress import project_progress
 from lens.storage.projection import project_samples
 
 
@@ -147,11 +148,15 @@ class BatchStore:
                 if record["payload_hash"] != digest:
                     raise IngestionConflict("Batch identity already exists with different content")
             else:
-                projected = project_samples(connection, batch, run, record["id"])
+                is_progress = isinstance(batch, TrainingProgressBatch)
+                projected = (project_progress if is_progress else project_samples)(
+                    connection, batch, run, record["id"]
+                )
                 sources = {
                     (source["node_id"], source["gpu_index"]) for source in run["expected_sources"]
                 }
-                sources.update(source.key for source in batch.expected_sources)
+                if not is_progress:
+                    sources.update(source.key for source in batch.expected_sources)
                 if len(sources) > 256:
                     raise IngestionConflict("A run may contain at most 256 sources")
                 connection.execute(

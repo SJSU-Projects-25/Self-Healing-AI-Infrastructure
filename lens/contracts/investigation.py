@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from lens.contracts.progress import TrainingProgress
 from lens.contracts.telemetry import WireModel
 
 
@@ -92,3 +93,4 @@ class Investigation(WireModel):
     points: list[ObservationPoint]
     findings: list[Finding]
     method_version: str = "observation-v1"
+    training: TrainingProgress | None = None

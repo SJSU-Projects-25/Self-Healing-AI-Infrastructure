@@ -6,6 +6,7 @@ from sqlalchemy import Float, Integer, and_, case, cast, func, select
 
 from lens.contracts.investigation import Investigation
 from lens.storage.models import SampleRecord
+from lens.storage.progress import summarize_progress
 from lens.storage.queries import _filters, _run, _view_value, validate_window
 
 
@@ -182,6 +183,11 @@ def investigate(engine, cluster_id, run_id, *, start, end, node_id=None, gpu_ind
             .mappings()
             .all()
         )
+        training = (
+            summarize_progress(connection, run, start=start, end=end, node_id=node_id, bins=bins)
+            if gpu_index is None
+            else None
+        )
     sources = [
         {
             **dict(row),
@@ -257,16 +263,17 @@ def investigate(engine, cluster_id, run_id, *, start, end, node_id=None, gpu_ind
                 f"{busy_interval['buckets']} consecutive buckets had ≥80% mean activity on every selected GPU, with at least two valid readings each."
             )
             findings.insert(0, item)
-    if samples and not step_count:
+    if samples and not (training and training["valid_count"]):
         findings.append(
             {
                 "id": "step-gap",
                 "kind": "measurement_gap",
                 "title": "Training slowdown cannot yet be measured",
-                "detail": "No causally timestamped step durations are available in this window. Network activity alone cannot establish training impact.",
+                "detail": "No eligible distinct completed-step events are available in this window. Network activity alone cannot establish training impact.",
                 "evidence": [
-                    f"0 of {samples:,} observations contain eligible completed-step timings.",
-                    "Unknown-alignment legacy timings are excluded from this assessment.",
+                    f"{training['event_count'] if training else 0:,} distinct step events available in this scope; warmup and clock-adjusted events are excluded.",
+                    "Per-poll step readings are not counted as distinct completed steps.",
+                    "Rank device indices are CUDA-local; they cannot be mapped to a physical GPU filter without device identity.",
                 ],
                 "next_steps": [
                     "Instrument completed training steps per rank using their actual completion timestamps.",
@@ -314,4 +321,5 @@ def investigate(engine, cluster_id, run_id, *, start, end, node_id=None, gpu_ind
             if (s["node_id"], s["gpu_index"]) not in observed
         ],
         peer_spread=spread,
+        training=training,
     )

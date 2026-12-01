@@ -61,6 +61,8 @@ def _run_info(row, now: float) -> RunInfo:
         if degraded in statuses:
             overall = degraded
     return RunInfo(
+        progress_count=row["progress_count"],
+        training_sources=row["training_sources"],
         **{
             key: row[key]
             for key in (

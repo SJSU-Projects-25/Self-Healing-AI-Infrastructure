@@ -246,7 +246,87 @@ class TelemetryBatchV2(TelemetryBatch):
     samples: Annotated[list[TelemetrySampleV2], Field(min_length=1, max_length=MAX_SAMPLES)]
 
 
-Batch = Annotated[TelemetryBatch | TelemetryBatchV2, Field(discriminator="schema_version")]
+class RankSource(WireModel):
+    rank: Annotated[int, Field(ge=0, le=255)]
+    node_id: Identifier
+
+
+class CompletedStep(RankSource):
+    event_id: Identifier
+    step_sequence: Annotated[int, Field(ge=1, le=9_223_372_036_854_775_807)]
+    cuda_device_index: Annotated[int, Field(ge=0, le=255)]
+    started_at: Timestamp
+    completed_at: Timestamp
+    duration_ms: Annotated[float, Field(gt=0, le=86_400_000)]
+    items_processed: Annotated[int, Field(ge=1, le=2_147_483_647)]
+    timing_method: Literal["cuda-synchronized-wall-v1", "cpu-wall-v1"]
+    quality: Literal["valid", "warmup", "clock_adjusted"]
+
+    @model_validator(mode="after")
+    def check_clock(self) -> Self:
+        if self.quality != "clock_adjusted" and (
+            self.completed_at < self.started_at
+            or abs((self.completed_at - self.started_at) * 1000 - self.duration_ms) > 100
+        ):
+            raise ValueError("Wall/monotonic timing disagreement requires clock_adjusted quality")
+        return self
+
+
+class TrainingProgressBatch(BatchIdentity):
+    schema_version: Literal["training-progress-v1"]
+    mode: Literal["live", "replay"]
+    job_id: Identifier
+    training_session_id: Identifier
+    window_start: Timestamp
+    window_end: Timestamp
+    created_at: Timestamp | None
+    final: bool
+    expected_ranks: Annotated[list[RankSource], Field(min_length=1, max_length=256)]
+    events: Annotated[list[CompletedStep], Field(min_length=1, max_length=1000)]
+
+    @model_validator(mode="after")
+    def check_progress(self) -> Self:
+        if self.window_end <= self.window_start:
+            raise ValueError("window_end must follow window_start")
+        if self.mode == "live" and self.created_at is None:
+            raise ValueError("Live batches require created_at")
+        ranks = {source.rank: source.node_id for source in self.expected_ranks}
+        if len(ranks) != len(self.expected_ranks) or set(ranks) != set(range(len(ranks))):
+            raise ValueError("Declare each rank from zero to world size minus one exactly once")
+        identities, sequences = set(), set()
+        for event in self.events:
+            if ranks.get(event.rank) != event.node_id:
+                raise ValueError("Step rank/node differs from the declared placement")
+            if not self.window_start <= event.completed_at < self.window_end:
+                raise ValueError("Step completion must fall within the batch window")
+            key = event.rank, event.step_sequence
+            if event.event_id in identities or key in sequences:
+                raise ValueError("Completed steps must have unique identities and rank sequences")
+            identities.add(event.event_id)
+            sequences.add(key)
+        return self
+
+    @property
+    def identity(self) -> BatchIdentity:
+        return BatchIdentity.model_validate(
+            self.model_dump(include=set(BatchIdentity.model_fields))
+        )
+
+    @property
+    def payload_hash(self) -> str:
+        data = self.model_dump(mode="json", exclude={"created_at"})
+        data["events"].sort(key=lambda row: row["event_id"])
+        data["expected_ranks"].sort(key=lambda row: row["rank"])
+        return hashlib.sha256(
+            json.dumps(
+                data, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+            ).encode()
+        ).hexdigest()
+
+
+Batch = Annotated[
+    TelemetryBatch | TelemetryBatchV2 | TrainingProgressBatch, Field(discriminator="schema_version")
+]
 _batch_adapter = TypeAdapter(Batch)
 
 
@@ -306,5 +386,5 @@ def parse_json_object(body: bytes) -> dict[str, object]:
     return data
 
 
-def parse_batch(body: bytes) -> TelemetryBatch | TelemetryBatchV2:
+def parse_batch(body: bytes) -> TelemetryBatch | TelemetryBatchV2 | TrainingProgressBatch:
     return _batch_adapter.validate_python(parse_json_object(body))

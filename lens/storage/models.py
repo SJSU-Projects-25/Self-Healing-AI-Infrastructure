@@ -65,6 +65,9 @@ class Run(Base):
     sample_count: Mapped[int] = mapped_column(BigInteger, server_default="0")
     batch_count: Mapped[int] = mapped_column(BigInteger, server_default="0")
     last_ingest_order: Mapped[int] = mapped_column(BigInteger, server_default="0")
+    last_progress_order: Mapped[int] = mapped_column(BigInteger, server_default="0")
+    progress_count: Mapped[int] = mapped_column(BigInteger, server_default="0")
+    training_sources: Mapped[list[dict]] = mapped_column(JSONB, server_default="[]")
     first_measurement_at: Mapped[float | None] = mapped_column(Float)
     last_measurement_at: Mapped[float | None] = mapped_column(Float)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -164,3 +167,36 @@ class SampleRecord(Base):
     ddp_step_time_ms: Mapped[float | None] = mapped_column(Float)
     step_time_observed_at: Mapped[float | None] = mapped_column(Float)
     quality: Mapped[dict] = mapped_column(JSONB)
+
+
+class TrainingStepRecord(Base):
+    __tablename__ = "training_steps"
+    __table_args__ = (
+        UniqueConstraint(
+            "run_pk",
+            "training_session_id",
+            "rank",
+            "step_sequence",
+            name="uq_training_steps_sequence",
+        ),
+        Index("ix_training_steps_run_time", "run_pk", "completed_at", "event_id"),
+        Index("ix_training_steps_run_node_time", "run_pk", "node_id", "completed_at"),
+    )
+
+    run_pk: Mapped[UUID] = mapped_column(
+        ForeignKey("runs.id", ondelete="RESTRICT"), primary_key=True
+    )
+    event_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    first_batch_id: Mapped[UUID] = mapped_column(ForeignKey("batches.id", ondelete="RESTRICT"))
+    ingest_order: Mapped[int] = mapped_column(BigInteger, Identity())
+    training_session_id: Mapped[str] = mapped_column(String(128))
+    rank: Mapped[int] = mapped_column(Integer)
+    node_id: Mapped[str] = mapped_column(String(128))
+    step_sequence: Mapped[int] = mapped_column(BigInteger)
+    cuda_device_index: Mapped[int] = mapped_column(Integer)
+    started_at: Mapped[float] = mapped_column(Float)
+    completed_at: Mapped[float] = mapped_column(Float)
+    duration_ms: Mapped[float] = mapped_column(Float)
+    items_processed: Mapped[int] = mapped_column(Integer)
+    timing_method: Mapped[str] = mapped_column(String(40))
+    quality: Mapped[str] = mapped_column(String(24))

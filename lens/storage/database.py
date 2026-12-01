@@ -2,7 +2,7 @@ from sqlalchemy import Engine, create_engine
 
 from lens.settings import Settings
 
-SCHEMA_REVISION = "0005_inference_worker"
+SCHEMA_REVISION = "0006_incident_lifecycle"
 
 
 def make_engine(settings: Settings) -> Engine:

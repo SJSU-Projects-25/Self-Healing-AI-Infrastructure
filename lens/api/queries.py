@@ -1,13 +1,15 @@
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
-from lens.api.app import authenticate_reader, get_store
+from lens.api.app import authenticate_operator, authenticate_reader, get_store
 from lens.contracts.health import HealthView
+from lens.contracts.incidents import IncidentDetail, Incidents
 from lens.contracts.investigation import Investigation
 from lens.contracts.predictions import PredictionPage
 from lens.contracts.queries import RunDetail, RunPage, SeriesResponse, TelemetryPage
-from lens.storage import queries
+from lens.storage import incident_queries, queries
 from lens.storage.health import health_view
 from lens.storage.ingestion import BatchStore, Publisher
 from lens.storage.investigation import investigate
@@ -33,6 +35,42 @@ def _call(function, *args, **kwargs):
 
 def create_query_router() -> APIRouter:
     router = APIRouter(prefix="/api/v1", tags=["telemetry queries"])
+
+    @router.get("/runs/{run_id}/incidents", response_model=Incidents)
+    def incidents(
+        run_id: RunID,
+        reader: Reader,
+        store: Store,
+        start: Bound,
+        end: Bound,
+        node_id: Node = None,
+        gpu_index: GPU = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    ):
+        return _call(
+            incident_queries.list_incidents,
+            store.engine,
+            reader.cluster_id,
+            run_id,
+            start=start,
+            end=end,
+            node_id=node_id,
+            gpu_index=gpu_index,
+            limit=limit,
+        )
+
+    @router.get("/runs/{run_id}/incidents/{incident_id}", response_model=IncidentDetail)
+    def incident(run_id: RunID, incident_id: UUID, reader: Reader, store: Store):
+        return _call(incident_queries.detail, store.engine, reader.cluster_id, run_id, incident_id)
+
+    @router.post("/runs/{run_id}/incidents/{incident_id}/acknowledge")
+    def acknowledge_incident(
+        run_id: RunID,
+        incident_id: UUID,
+        store: Store,
+        operator: Annotated[Publisher, Depends(authenticate_operator)],
+    ):
+        return _call(incident_queries.acknowledge, store.engine, operator, run_id, incident_id)
 
     @router.get("/runs/{run_id}/health", response_model=HealthView)
     def health(

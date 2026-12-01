@@ -39,6 +39,13 @@ def authenticate_reader(
     return _authenticate(credentials, store, "read")
 
 
+def authenticate_operator(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+    store: Annotated[BatchStore, Depends(get_store)],
+) -> Publisher:
+    return _authenticate(credentials, store, "operate")
+
+
 def _authenticate(credentials, store, permission):
     token = credentials.credentials if credentials else ""
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token):

@@ -36,7 +36,9 @@ class Base(DeclarativeBase):
 
 class PublisherCredential(Base):
     __tablename__ = "publisher_credentials"
-    __table_args__ = (CheckConstraint("permission IN ('publish', 'read')", name="permission"),)
+    __table_args__ = (
+        CheckConstraint("permission IN ('publish', 'read', 'operate')", name="permission"),
+    )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     name: Mapped[str] = mapped_column(String(128))
@@ -224,6 +226,7 @@ class InferenceModel(Base):
 class PredictionRecord(Base):
     __tablename__ = "predictions"
     __table_args__ = (
+        Index("ix_predictions_incident_cursor", "run_pk", "model_version", "ingest_order"),
         Index("ix_predictions_run_time", "run_pk", "measured_at", "sample_id"),
         Index(
             "ix_predictions_stream_time",
@@ -259,3 +262,71 @@ class PredictionRecord(Base):
     processed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class IncidentCursor(Base):
+    __tablename__ = "incident_cursors"
+    run_pk: Mapped[UUID] = mapped_column(
+        ForeignKey("runs.id", ondelete="RESTRICT"), primary_key=True
+    )
+    model_version: Mapped[str] = mapped_column(
+        ForeignKey("inference_models.model_version", ondelete="RESTRICT"), primary_key=True
+    )
+    policy_version: Mapped[str] = mapped_column(String(64), primary_key=True)
+    last_ingest_order: Mapped[int] = mapped_column(BigInteger, server_default="0")
+
+
+class IncidentStream(Base):
+    __tablename__ = "incident_streams"
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    run_pk: Mapped[UUID] = mapped_column(ForeignKey("runs.id", ondelete="RESTRICT"), index=True)
+    model_version: Mapped[str] = mapped_column(
+        ForeignKey("inference_models.model_version", ondelete="RESTRICT")
+    )
+    policy_version: Mapped[str] = mapped_column(String(64))
+    state: Mapped[dict] = mapped_column(JSONB)
+
+
+class IncidentRecord(Base):
+    __tablename__ = "incidents"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('suspected','confirmed','recovered','stale','dismissed')", name="status"
+        ),
+        Index("ix_incidents_run_time", "run_pk", "first_at", "id"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    run_pk: Mapped[UUID] = mapped_column(ForeignKey("runs.id", ondelete="RESTRICT"))
+    model_version: Mapped[str] = mapped_column(
+        ForeignKey("inference_models.model_version", ondelete="RESTRICT")
+    )
+    policy_version: Mapped[str] = mapped_column(String(64))
+    node_id: Mapped[str] = mapped_column(String(128))
+    gpu_index: Mapped[int] = mapped_column(Integer)
+    collector_session_id: Mapped[str] = mapped_column(String(128))
+    fault: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(16))
+    first_at: Mapped[float] = mapped_column(Float)
+    last_at: Mapped[float] = mapped_column(Float)
+    last_abnormal_at: Mapped[float] = mapped_column(Float)
+    confirmed_at: Mapped[float | None] = mapped_column(Float)
+    recovered_at: Mapped[float | None] = mapped_column(Float)
+    evidence: Mapped[dict] = mapped_column(JSONB)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    acknowledged_by: Mapped[UUID | None] = mapped_column(
+        ForeignKey("publisher_credentials.id", ondelete="RESTRICT")
+    )
+
+
+class IncidentEvent(Base):
+    __tablename__ = "incident_events"
+    __table_args__ = (Index("ix_incident_events_incident_order", "incident_id", "sequence"),)
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    incident_id: Mapped[UUID] = mapped_column(ForeignKey("incidents.id", ondelete="RESTRICT"))
+    sequence: Mapped[int] = mapped_column(BigInteger, Identity())
+    kind: Mapped[str] = mapped_column(String(32))
+    measured_at: Mapped[float] = mapped_column(Float)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    detail: Mapped[dict] = mapped_column(JSONB)

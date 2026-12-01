@@ -58,7 +58,7 @@ def main(argv: list[str] | None = None) -> int:
     subcommands = parser.add_subparsers(dest="command", required=True)
     init = subcommands.add_parser("init-local-secrets")
     init.add_argument("--directory", type=Path, default=Path("secrets"))
-    for name in ("create-publisher", "create-reader"):
+    for name in ("create-publisher", "create-reader", "create-operator"):
         create = subcommands.add_parser(name)
         create.add_argument("--name", required=True)
         create.add_argument("--cluster-id", required=True)
@@ -73,7 +73,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             engine = make_engine(Settings.from_env())
             store = BatchStore(engine)
-            if args.command in ("create-publisher", "create-reader"):
+            if args.command in ("create-publisher", "create-reader", "create-operator"):
                 TypeAdapter(Identifier).validate_python(args.cluster_id)
                 if not args.name.strip() or len(args.name) > 128:
                     raise ValueError("Publisher name must contain 1 to 128 characters")
@@ -84,7 +84,9 @@ def main(argv: list[str] | None = None) -> int:
                         args.name,
                         args.cluster_id,
                         token,
-                        permission="read" if args.command == "create-reader" else "publish",
+                        permission={"create-reader": "read", "create-operator": "operate"}.get(
+                            args.command, "publish"
+                        ),
                     )
                 except Exception:
                     args.token_file.unlink()

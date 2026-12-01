@@ -58,8 +58,8 @@ class BatchStore:
     def create_publisher(
         self, name: str, cluster_id: str, token: str, permission: str = "publish"
     ) -> UUID:
-        if permission not in ("read", "publish"):
-            raise ValueError("Credential permission must be read or publish")
+        if permission not in ("read", "publish", "operate"):
+            raise ValueError("Credential permission must be read, publish or operate")
         with self.engine.begin() as connection:
             return connection.execute(
                 insert(PublisherCredential)

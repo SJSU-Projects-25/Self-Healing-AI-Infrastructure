@@ -6,6 +6,9 @@ export type SourceProgress = {
   data_status: string;
 };
 export type Run = {
+  collection_state?: "unknown" | "collecting" | "stopped" | "failed";
+  collection_ended_at?: number | null;
+  compacted_before?: number | null;
   progress_count?: number;
   training_sources?: TrainingSource[];
   cluster_id: string;
@@ -221,6 +224,7 @@ export type HealthView = {
 };
 
 export type Incident = {
+  run_id?: string;
   id: string;
   model_version: string;
   policy_version: string;
@@ -270,4 +274,134 @@ export type IncidentDetail = {
   }[];
   event_count: number;
   events_truncated: boolean;
+};
+
+export type ClusterSource = {
+  run_id: string;
+  job_id: string;
+  node_id: string;
+  gpu_index: number;
+  last_at: number | null;
+  reporting: boolean;
+  data_status: string;
+  collection_state: string;
+  gpu_util_pct: number | null;
+  gpu_mem_used_mb: number | null;
+  gpu_context: {
+    memory_total_mib?: number | null;
+    memory_quality?: string | null;
+    model?: string | null;
+  } | null;
+  prediction: {
+    status: string;
+    predicted_state: string | null;
+    reason: string | null;
+    measured_at: number;
+    model_version: string;
+  } | null;
+};
+export type Workspace = {
+  cluster_id: string;
+  server_time: number;
+  runs: Run[];
+  sources: ClusterSource[];
+  queue: {
+    pending: number;
+    processing: number;
+    completed: number;
+    failed: number;
+  };
+  truncated: boolean;
+  incidents: IncidentPage;
+};
+export type History = {
+  model_points: {
+    run_id: string;
+    node_id: string;
+    gpu_index: number;
+    timestamp: number;
+    model_version: string;
+    statuses: Record<string, number>;
+    states: Record<string, number>;
+  }[];
+  start: number;
+  end: number;
+  bucket_seconds: number;
+  sources: { run_id: string; node_id: string; gpu_index: number }[];
+  points: {
+    run_id: string;
+    node_id: string;
+    gpu_index: number;
+    timestamp: number;
+    observations: number;
+    metrics: Record<
+      string,
+      {
+        mean: number | null;
+        min: number | null;
+        max: number | null;
+        count: number;
+      }
+    >;
+  }[];
+  training: {
+    run_id: string;
+    node_id: string;
+    timestamp: number;
+    mean_ms: number | null;
+    max_ms: number | null;
+    count: number;
+  }[];
+  evidence: {
+    run_id: string;
+    bucket_start: number;
+    reasons: Record<string, boolean>;
+  }[];
+  truncated: boolean;
+  note: string;
+};
+
+export type SchedulerNode = {
+  node_id: string;
+  aliases: string[];
+  partitions: string[];
+  states: string[];
+  gpu_resources: string | null;
+  configured_gpus: number | null;
+  allocated_gpus: number | null;
+  configured_cpus: number | null;
+  allocated_cpus: number | null;
+  scheduler_memory_mb: number | null;
+  reserved_memory_mb: number | null;
+  reported_free_memory_mb: number | null;
+  reported_cpu_load: number | null;
+  boot_at: number | null;
+  reason: string | null;
+};
+export type SchedulerView = {
+  cluster_id: string;
+  server_time: number;
+  status: "fresh" | "stale" | "missing" | "clock_skew";
+  received_at: number | null;
+  snapshot: {
+    observed_at: number;
+    controller_updated_at: number | null;
+    dropped_snapshots: number;
+    nodes: SchedulerNode[];
+    jobs: Record<string, number> | null;
+    pending_reasons: Record<string, number> | null;
+  } | null;
+  history: {
+    timestamp: number;
+    metrics: Record<
+      string,
+      {
+        count: number;
+        sum: number;
+        min: number | null;
+        max: number | null;
+        mean: number | null;
+      }
+    >;
+  }[];
 };

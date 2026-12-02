@@ -13,9 +13,11 @@ const recent = (now: number, timestamp: number | null, age = 30) =>
 export function RunAlerts({
   runId,
   onInspect,
+  cluster = false,
 }: {
   runId: string;
-  onInspect: (node: string, start: number, end: number) => void;
+  onInspect: (node: string, start: number, end: number, runId?: string) => void;
+  cluster?: boolean;
 }) {
   const [result, setResult] = useState<IncidentPage | null>(null);
   const [error, setError] = useState("");
@@ -55,24 +57,34 @@ export function RunAlerts({
     const load = async () => {
       try {
         // Use server time and a separate window so chart inspection cannot pause alerts.
-        const path = `/api/runs/${encodeURIComponent(runId)}`;
-        const detail = await fetch(path, {
-          signal: abort.signal,
-          cache: "no-store",
-        });
-        if (!detail.ok) throw new Error("Run status is unavailable.");
-        const { server_time: now } = await detail.json();
-        const query = new URLSearchParams({
-          start: String(Math.max(0, now - 300)),
-          end: String(now + 1),
-          limit: "50",
-        });
-        const response = await fetch(`${path}/incidents?${query}`, {
-          signal: abort.signal,
-          cache: "no-store",
-        });
-        if (!response.ok) throw new Error("Incident alerts are unavailable.");
-        const page: IncidentPage = await response.json();
+        let page: IncidentPage;
+        if (cluster) {
+          const response = await fetch("/api/cluster", {
+            signal: abort.signal,
+            cache: "no-store",
+          });
+          if (!response.ok) throw new Error("Cluster alerts unavailable");
+          page = (await response.json()).incidents;
+        } else {
+          const path = `/api/runs/${encodeURIComponent(runId)}`;
+          const detail = await fetch(path, {
+            signal: abort.signal,
+            cache: "no-store",
+          });
+          if (!detail.ok) throw new Error("Run status is unavailable.");
+          const { server_time: now } = await detail.json();
+          const query = new URLSearchParams({
+            start: String(Math.max(0, now - 300)),
+            end: String(now + 1),
+            limit: "50",
+          });
+          const response = await fetch(`${path}/incidents?${query}`, {
+            signal: abort.signal,
+            cache: "no-store",
+          });
+          if (!response.ok) throw new Error("Incident alerts are unavailable.");
+          page = await response.json();
+        }
         if (abort.signal.aborted) return;
         setResult(page);
         setError("");
@@ -119,7 +131,7 @@ export function RunAlerts({
                 const notification = new Notification(
                   `LENS · ${healthNames[item.fault]} ${phase}`,
                   {
-                    body: `${runId} · ${sourceName(item)} · experimental model incident`,
+                    body: `${item.run_id || runId} · ${sourceName(item)} · experimental model incident`,
                     tag: key,
                   },
                 );
@@ -156,7 +168,7 @@ export function RunAlerts({
       abort.abort();
       clearTimeout(timer);
     };
-  }, [runId]);
+  }, [runId, cluster]);
 
   const toggle = async () => {
     if (!("Notification" in window)) return;
@@ -211,6 +223,7 @@ export function RunAlerts({
       item.node_id,
       Math.max(0, item.first_at - 20),
       Math.max(item.last_at + 10, item.first_at + 1),
+      item.run_id || runId,
     );
   return (
     <section
@@ -222,9 +235,14 @@ export function RunAlerts({
           <h2>
             {replay
               ? "Recorded run · live alerts suppressed"
-              : "Live run alerts"}
+              : cluster
+                ? "Cluster alerts"
+                : "Live run alerts"}
           </h2>
-          <p>Selected run · all nodes · independent of chart filters</p>
+          <p>
+            {cluster ? "All observed live jobs" : "Selected run"} · all nodes ·
+            independent of chart filters
+          </p>
         </div>
         <button
           className="button"

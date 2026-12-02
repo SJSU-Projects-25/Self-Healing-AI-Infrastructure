@@ -254,7 +254,7 @@ test("ML panel displays real-response probabilities and scoped eligibility witho
       },
     });
   });
-  await page.goto("/");
+  await page.goto("/?view=overview");
   const panel = page.locator(".predictions-panel");
   await expect(panel).toContainText("94.0%");
   await expect(panel).toContainText("Experimental model");
@@ -281,7 +281,7 @@ test("saved captures open on measured time and evidence is inspectable by keyboa
 }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto("/");
+  await page.goto("/?view=overview");
   await expect(
     page.getByRole("heading", { name: "Are the GPUs working together?" }),
   ).toBeVisible();
@@ -302,7 +302,7 @@ test("saved captures open on measured time and evidence is inspectable by keyboa
 test("node selection refetches the same interval and exposes missing impact data", async ({
   page,
 }) => {
-  await page.goto("/");
+  await page.goto("/?view=overview");
   await page
     .getByRole("heading", { name: "Are the GPUs working together?" })
     .waitFor();
@@ -346,7 +346,7 @@ test("node selection refetches the same interval and exposes missing impact data
 test("capture list search and report export work without browser credentials", async ({
   page,
 }) => {
-  await page.goto("/");
+  await page.goto("/?view=overview");
   await page
     .getByRole("heading", { name: "Are the GPUs working together?" })
     .waitFor();
@@ -369,7 +369,7 @@ test("API failure and empty workspace are actionable", async ({ page }) => {
   await page.route("**/api/runs", (route) =>
     route.fulfill({ status: 503, json: { error: "API offline" } }),
   );
-  await page.goto("/");
+  await page.goto("/?view=overview");
   await expect(
     page
       .getByRole("alert")
@@ -386,7 +386,7 @@ test("API failure and empty workspace are actionable", async ({ page }) => {
 
 test("phone layout stays within the viewport", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/");
+  await page.goto("/?view=overview");
   await page
     .getByRole("heading", { name: "Are the GPUs working together?" })
     .waitFor();
@@ -401,7 +401,7 @@ test("phone layout stays within the viewport", async ({ page }) => {
 test("manual inspection preserves the fractional end of a saved capture", async ({
   page,
 }) => {
-  await page.goto("/");
+  await page.goto("/?view=overview");
   await page
     .getByRole("heading", { name: "Are the GPUs working together?" })
     .waitFor();
@@ -435,7 +435,7 @@ test("inventory displays matched capacity and device changes without inferring e
     });
     return route.fulfill({ json: data });
   });
-  await page.goto("/");
+  await page.goto("/?view=overview");
   await page
     .getByRole("heading", { name: "Are the GPUs working together?" })
     .waitFor();
@@ -462,7 +462,7 @@ test("inventory displays matched capacity and device changes without inferring e
 test("older captures expose unknown device context instead of a memory percentage", async ({
   page,
 }) => {
-  await page.goto("/");
+  await page.goto("/?view=overview");
   await page
     .getByRole("heading", { name: "Are the GPUs working together?" })
     .waitFor();
@@ -550,7 +550,7 @@ test("distinct training steps remain visible without GPU samples and follow the 
     };
     return route.fulfill({ json: data });
   });
-  await page.goto("/");
+  await page.goto("/?view=overview");
   const panel = page.locator(".training-panel");
   await expect(panel).toContainText("20 recorded steps");
   await expect(panel).toContainText("160");
@@ -620,7 +620,7 @@ test("recorded model detections show node timelines, chart bands and scoped evid
       },
     });
   });
-  await page.goto("/");
+  await page.goto("/?view=overview");
   const health = page.getByRole("region", {
     name: "Model health and detections",
   });
@@ -666,7 +666,7 @@ test("failed model health reads remain unknown instead of healthy", async ({
       json: { error: "Worker evidence unavailable" },
     }),
   );
-  await page.goto("/");
+  await page.goto("/?view=overview");
   await expect(
     page.getByText("Worker evidence unavailable Retrying. Health is unknown."),
   ).toBeVisible();
@@ -760,7 +760,7 @@ test("durable incident history shows context and acknowledgement without resolvi
       return route.fulfill({ json: { acknowledged: true } });
     },
   );
-  await page.goto("/");
+  await page.goto("/?view=overview");
   const panel = page.getByRole("region", { name: "Persistent incidents" });
   await expect(panel).toContainText(
     "Historical incidents, not current cluster alerts",
@@ -895,7 +895,7 @@ test("run banner and opt-in browser alerts follow confirmation/recovery once acr
       },
     });
   });
-  await page.goto("/");
+  await page.goto("/?view=overview");
   const banner = page.getByRole("region", { name: "Run alerts", exact: true });
   await expect(banner).toContainText("Monitoring for confirmed incidents");
   expect(
@@ -984,7 +984,7 @@ for (const mode of ["replay", "stale", "stale-status", "future"] as const) {
         },
       }),
     );
-    await page.goto("/");
+    await page.goto("/?view=overview");
     const banner = page.getByRole("region", {
       name: "Run alerts",
       exact: true,
@@ -1048,7 +1048,7 @@ test("browser permission denial preserves in-app alerts and monitor errors never
           },
     ),
   );
-  await page.goto("/");
+  await page.goto("/?view=overview");
   const banner = page.getByRole("region", { name: "Run alerts", exact: true });
   await expect(banner).toContainText("1 confirmed model incident");
   await banner
@@ -1082,7 +1082,7 @@ test("browser notifications preserve transition order without resending a recove
       },
     }),
   );
-  await page.goto("/");
+  await page.goto("/?view=overview");
   const banner = page.getByRole("region", { name: "Run alerts", exact: true });
   await expect(banner).toContainText("Monitoring for confirmed incidents");
   await banner
@@ -1122,4 +1122,25 @@ test("browser notifications preserve transition order without resending a recove
   );
   expect(events[0]).toContain(":recovered:194");
   expect(events[1]).toContain(":confirmed:200");
+});
+
+test("an older evidence deep link loads its actual job outside the first run page", async ({
+  page,
+}) => {
+  const older = {
+    ...run,
+    run_id: "older-protected-job",
+    compacted_before: 120,
+  };
+  await page.route("**/api/runs/older-protected-job", (r) =>
+    r.fulfill({ json: { server_time: 200, run: older } }),
+  );
+  await page.goto("/?run=older-protected-job&view=overview&start=110&end=130");
+  await expect(page.locator(".retention-notice")).toContainText(
+    "Ordinary detail before",
+  );
+  await expect(
+    page.getByRole("link", { name: "Open complete summary history" }),
+  ).toHaveAttribute("href", "/?history=older-protected-job");
+  await expect(page).toHaveURL(/run=older-protected-job/);
 });

@@ -101,7 +101,20 @@ export default function Console() {
       `runs${cursors.at(-1) ? `?cursor=${encodeURIComponent(cursors.at(-1)!)}` : ""}`,
       abort.signal,
     )
-      .then((page) => {
+      .then(async (page) => {
+        const requested = new URLSearchParams(location.search).get("run");
+        if (
+          cursors.length === 1 &&
+          requested &&
+          !page.items.some((r) => r.run_id === requested)
+        ) {
+          const detail = await request<{ run: Run }>(
+            `runs/${encodeURIComponent(requested)}`,
+            abort.signal,
+          );
+          page.items = [detail.run, ...page.items];
+        }
+        if (abort.signal.aborted) return;
         setRuns(page.items);
         setServerTime(page.server_time);
         setNextCursor(page.next_cursor);
@@ -131,7 +144,19 @@ export default function Console() {
   useEffect(() => {
     const r = runs.find((r) => r.run_id === selected);
     if (r) {
-      setRange(capture(r));
+      const params = new URLSearchParams(location.search);
+      const start = Number(params.get("start")),
+        end = Number(params.get("end"));
+      setRange(
+        params.has("start") &&
+          Number.isFinite(start) &&
+          Number.isFinite(end) &&
+          start >= 0 &&
+          end > start &&
+          end - start <= 86400
+          ? [start, end]
+          : capture(r),
+      );
       setNode("");
       setLive(false);
       setFinding(null);
@@ -431,6 +456,21 @@ export default function Console() {
         </div>
       </aside>
       <main>
+        <a className="text-button" href="/">
+          ← Live cluster workspace
+        </a>
+        {run?.compacted_before != null && (
+          <p className="retention-notice">
+            Ordinary detail before {stamp(run.compacted_before)} UTC has been
+            summarized. These investigation charts show retained raw evidence
+            only.{" "}
+            <a href={`/?history=${encodeURIComponent(run.run_id)}`}>
+              Open complete summary history
+            </a>
+            .
+          </p>
+        )}
+
         <header className="topbar">
           <span>
             Infrastructure <ChevronRight size={12} />{" "}

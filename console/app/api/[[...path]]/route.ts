@@ -20,18 +20,22 @@ export async function GET(
     );
   const { path = [] } = await context.params;
   const allowed =
-    path[0] === "runs" &&
-    (path.length === 1 ||
-      (path.length <= 3 &&
-        /^[\w.:-]{1,128}$/u.test(path[1] || "") &&
-        (path.length === 2 ||
-          [
-            "series",
-            "investigation",
-            "predictions",
-            "health",
-            "incidents",
-          ].includes(path[2]))));
+    (path.length === 1 && path[0] === "scheduler") ||
+    (path[0] === "cluster" &&
+      (path.length === 1 || (path.length === 2 && path[1] === "history"))) ||
+    (path[0] === "runs" &&
+      (path.length === 1 ||
+        (path.length <= 3 &&
+          /^[\w.:-]{1,128}$/u.test(path[1] || "") &&
+          (path.length === 2 ||
+            [
+              "history",
+              "series",
+              "investigation",
+              "predictions",
+              "health",
+              "incidents",
+            ].includes(path[2])))));
   const incidentDetail =
     path.length === 4 &&
     path[0] === "runs" &&

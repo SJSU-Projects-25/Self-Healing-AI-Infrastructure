@@ -1,6 +1,6 @@
 # React investigation console
 
-The console at <http://127.0.0.1:3000> reads the existing authenticated API and turns stored samples into a scoped investigation. It uses real captures by default, including `hpc-demo-176952`, rather than an empty wall-clock window after a job stops. The [product direction](product-direction.md) explains the audience, research and commercial release gates.
+The console at <http://127.0.0.1:3000> opens a live cluster workspace automatically: current authorized GPU coverage, aligned GPU/memory/network/step graphs, model evidence and alerts across observed live jobs. The primary **Live GPU & ML** view shows actual GPU/model data; **All nodes** is secondary scheduler inventory with queue/capacity trends. **History & evidence** shows five-minute summaries and preserved critical windows; **Job investigations** keeps the original run-scoped workflow. Read [live workspace, collection and retention](live-workspace.md) for current behavior and limits. The [product direction](product-direction.md) explains the audience and release gates.
 
 ## Run locally
 
@@ -28,7 +28,7 @@ The `console` profile builds a pinned Node image, creates a standalone productio
 
 ## Investigation workflow
 
-- Choose a job capture. Saved mode uses its observed measurement range, bounded to the most recent 24 hours for a longer recording. Follow live is an explicit five-second refresh mode using server time. Stale data never implies that a scheduler job ended.
+- Open **Job investigations** or a workspace evidence link, then choose a job capture. Saved mode uses its observed measurement range, bounded to the most recent 24 hours for a longer recording. Follow live is an explicit five-second refresh mode using server time. Stale data never implies that a scheduler job ended.
 - Compare GPU kernel activity on the same timestamps. The navigator and chart drag select an interval; filters and all statistics then use that interval. Reset view restores the full available capture window.
 - Use the activity map and node table to isolate a source. Return the node selector to all nodes to compare peers in the same selected interval.
 - Open an observation to inspect the actual evidence and suggested checks. Available time-based findings can zoom directly to their evidence interval. Escape closes the drawer; keyboard focus remains inside it while open.

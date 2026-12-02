@@ -114,3 +114,70 @@ while True:time.sleep(0.02)
     assert (tmp_path / "output" / f"COMPLETE_{node}").exists()
     with pytest.raises(ProcessLookupError):
         os.kill(int(pid_file.read_text()), 0)
+
+
+def test_one_command_launcher_enables_node_streams_preserves_argv_and_prints_dashboard(tmp_path):
+    import json
+    import shutil
+
+    project = Path(__file__).parents[1]
+    root = tmp_path / "project"
+    (root / "scripts").mkdir(parents=True)
+    shutil.copyfile(project / "scripts/start_monitoring.sh", root / "scripts/start_monitoring.sh")
+    (root / "publisher_token").write_text("x" * 43)
+    (root / "demo_endpoint").write_text("https://example.test/api/v1/batches")
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    (tools / "sbatch").write_text(f"""#!{sys.executable}
+import json,os,sys
+from pathlib import Path
+Path(os.environ["TEST_LAUNCH_CAPTURE"]).write_text(json.dumps(dict(argv=sys.argv[1:],stream=os.environ["LENS_NODE_STREAM"])))
+print("424242")
+""")
+    (tools / "tmux").write_text(f"""#!{sys.executable}
+import json,os,sys
+from pathlib import Path
+Path(os.environ["TEST_LAUNCH_CAPTURE"]+".tmux").write_text(json.dumps(sys.argv[1:]))
+""")
+    for name in ("sbatch", "tmux"):
+        (tools / name).chmod(0o700)
+    activate = tmp_path / "activate"
+    activate.touch()
+    capture = tmp_path / "capture.json"
+    env = {
+        **os.environ,
+        "LENS_ACTIVATE": str(activate),
+        "PYTHONPATH": str(project),
+        "TEST_LAUNCH_CAPTURE": str(capture),
+        "PATH": str(tools)
+        + os.pathsep
+        + str(Path(sys.executable).parent)
+        + os.pathsep
+        + os.environ["PATH"],
+    }
+    result = subprocess.run(
+        [
+            "bash",
+            str(root / "scripts/start_monitoring.sh"),
+            "--",
+            "python",
+            "train.py",
+            "a b",
+            "literal$()",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(capture.read_text())
+    assert json.loads(Path(str(capture) + ".tmux").read_text())[-1] == "1"
+    assert "--no-requeue" in payload["argv"]
+    assert payload["stream"] == "1" and payload["argv"][-4:] == [
+        "python",
+        "train.py",
+        "a b",
+        "literal$()",
+    ]
+    assert "http://127.0.0.1:3000/" in result.stdout and "gpu-job-424242" in result.stdout

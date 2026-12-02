@@ -9,6 +9,11 @@ shift 2
 source "${LENS_ACTIVATE:-/fs/atipa/app/rl9.x/python3/3.11.7/bin/activate}"
 export PYTHONPATH="$root${PYTHONPATH:+:$PYTHONPATH}"
 mkdir -p "$out"
+if [[ "${LENS_NODE_STREAM:-0}" == 1 ]]; then
+    exec python -u -m lens.node_monitor --root "$root" --shared-output "$out" \
+        --endpoint "${LENS_ENDPOINT:?Supply the private API endpoint}" \
+        --relay "${LENS_RELAY_HOST:-coe-hpc2}" -- "$@"
+fi
 node="$(hostname)"
 printf '%s\n' "$node" > "$out/source_${SLURM_PROCID:-0}"
 poller_pid=""

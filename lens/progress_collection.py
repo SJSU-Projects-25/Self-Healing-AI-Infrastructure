@@ -141,9 +141,9 @@ class ProgressProducer:
             )
         return count
 
-    def produce(self, *, now=None, final=False):
+    def produce(self, *, now=None, grace_seconds=2.0, final=False):
         now = time.time() if now is None else now
-        watermark = math.floor((now - 2) / 5) * 5
+        watermark = math.floor((now - grace_seconds) / 5) * 5
         count = 0
         with self.connection:
             while True:

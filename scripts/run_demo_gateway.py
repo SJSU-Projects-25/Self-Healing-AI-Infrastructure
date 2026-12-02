@@ -19,6 +19,8 @@ from lens.spool import RollingSpool
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--node-manifest", type=Path)
+    parser.add_argument("--grace-seconds", type=float, default=2.0)
     parser.add_argument("--job-id", required=True)
     parser.add_argument("--run-id")
     parser.add_argument("--allocation-lifetime", action="store_true")
@@ -36,6 +38,8 @@ def main():
         "--schema-version", choices=("telemetry-v1", "telemetry-v2"), default="telemetry-v1"
     )
     args = parser.parse_args()
+    if not 0 <= args.grace_seconds <= 60:
+        parser.error("Use a grace period between zero and 60 seconds")
     if not args.job_id.isdecimal() or not 1 <= args.nodes <= 3 or args.max_seconds < 0:
         parser.error("Use a numeric job ID, 1–3 nodes, and a nonnegative lifetime")
     if args.max_seconds == 0 and not (args.rolling_spool and args.state_dir):
@@ -89,6 +93,32 @@ def main():
     else:
         print("No allocated sources started before the demo deadline", file=sys.stderr)
         return 1
+    ranks = [
+        {"rank": int(path.name.removeprefix("source_")), "node_id": path.read_text().strip()}
+        for path in source_files
+    ]
+    if args.node_manifest:
+        from lens.contracts.telemetry import RankSource
+        from lens.replay import read_bounded
+
+        ranks = [
+            r.model_dump()
+            for r in TypeAdapter(list[RankSource]).validate_json(read_bounded(args.node_manifest))
+        ]
+        if (
+            not 1 <= len(ranks) <= 3
+            or sorted(r["rank"] for r in ranks) != list(range(len(ranks)))
+            or len({r["node_id"] for r in ranks}) != len(ranks)
+            or any(
+                {
+                    "rank": int(path.name.removeprefix("source_")),
+                    "node_id": path.read_text().strip(),
+                }
+                not in ranks
+                for path in source_files
+            )
+        ):
+            raise ValueError("Node source differs from the allocation manifest")
     # The provided submission script requests one P100 per node (physical index 0).
     sources = [{"node_id": node, "gpu_index": 0} for node in nodes]
     with (
@@ -115,13 +145,7 @@ def main():
                 run_id=run_id,
                 job_id=args.job_id,
                 training_session_id=(run / "training_session_id").read_text().strip(),
-                expected_ranks=[
-                    {
-                        "rank": int(path.name.removeprefix("source_")),
-                        "node_id": path.read_text().strip(),
-                    }
-                    for path in source_files
-                ],
+                expected_ranks=ranks,
             )
         producers = [producer, progress] if progress else [producer]
         rolling = RollingSpool(producers, publisher) if args.rolling_spool else None
@@ -147,14 +171,14 @@ def main():
                     caught_up &= count < 200
                     if rolling:
                         rolling.maintain()
-                producer.produce(final=done and caught_up)
+                producer.produce(grace_seconds=args.grace_seconds, final=done and caught_up)
                 if progress:
                     for path in recording_paths(run, "steps_*.jsonl", rolling=bool(rolling)):
                         count = progress.read_file(path, final=done)
                         caught_up &= count < 500
                         if rolling:
                             rolling.maintain()
-                    progress.produce(final=done and caught_up)
+                    progress.produce(grace_seconds=args.grace_seconds, final=done and caught_up)
                 pending = False
                 entries = []
                 for index, source in enumerate(producers):

@@ -16,15 +16,20 @@ endpoint="${LENS_ENDPOINT:-$(cat "$root/demo_endpoint")}"
 python -c 'import sys; from lens.publisher import validate_endpoint; validate_endpoint(sys.argv[1])' "$endpoint"
 test -s "$root/publisher_token"
 export LENS_ROLLING_RECORDINGS=1
+export LENS_NODE_STREAM=1
+export LENS_ENDPOINT="$endpoint"
+export LENS_RELAY_HOST="${LENS_RELAY_HOST:-coe-hpc2}"
 mkdir -p "$root/results"
 job="$(sbatch --parsable --job-name=lens-monitored-job --partition=gpuqs \
-    --nodes="$nodes" --ntasks-per-node=1 --gres=gpu:p100:1 --cpus-per-task=2 --mem=8G \
+    --no-requeue --nodes="$nodes" --ntasks-per-node=1 --gres=gpu:p100:1 --cpus-per-task=2 --mem=8G \
     --time="$minutes" --output="$root/results/slurm_%j.log" \
     "$root/scripts/submit_monitored_job.sh" "$root" "$@")"
 job="${job%%;*}"
 [[ "$job" =~ ^[0-9]+$ ]] || exit 1
-if ! tmux new-session -d -s "lens-job-$job" bash "$root/scripts/run_monitoring_gateway.sh" "$root" "$job" "$endpoint" "$nodes"; then
+if ! tmux new-session -d -s "lens-job-$job" bash "$root/scripts/run_monitoring_gateway.sh" "$root" "$job" "$endpoint" "$nodes" "$LENS_NODE_STREAM"; then
     scancel "$job"
     exit 1
 fi
 printf 'Slurm job: %s; live run: gpu-job-%s\nGateway: tmux attach -t lens-job-%s\n' "$job" "$job" "$job"
+
+printf "Dashboard: http://127.0.0.1:3000/ (Live GPU & ML; job %s)\n" "$job"

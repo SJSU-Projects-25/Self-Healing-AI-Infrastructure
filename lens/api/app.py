@@ -13,6 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from lens.api.requests import BoundedJSONRoute
 from lens.contracts import Batch, BatchReceipt
+from lens.contracts.scheduler import SchedulerSnapshot
 from lens.settings import Settings
 from lens.storage.database import make_engine
 from lens.storage.ingestion import BatchStore, IngestionConflict, Publisher
@@ -126,6 +127,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status_code=202 if receipt.status == "accepted" else 200,
             content=receipt.model_dump(mode="json"),
         )
+
+    from lens.storage.scheduler import accept as accept_scheduler
+
+    @router.post("/api/v1/scheduler")
+    def scheduler_snapshot(
+        snapshot: SchedulerSnapshot,
+        publisher: Annotated[Publisher, Depends(authenticate)],
+        store: Annotated[BatchStore, Depends(get_store)],
+    ):
+        if snapshot.cluster_id != publisher.cluster_id:
+            raise HTTPException(403, "Publisher is not authorized for this cluster")
+        try:
+            return accept_scheduler(store.engine, publisher, snapshot)
+        except ValueError as error:
+            if isinstance(error, IngestionConflict):
+                raise
+            raise HTTPException(422, str(error)) from None
 
     app.include_router(router)
     from lens.api.queries import create_query_router

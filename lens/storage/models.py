@@ -380,3 +380,16 @@ class EvidenceWindow(Base):
     bucket_start: Mapped[float] = mapped_column(Float, primary_key=True)
     reasons: Mapped[dict] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SchedulerBucket(Base):
+    __tablename__ = "scheduler_buckets"
+    cluster_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    bucket_start: Mapped[float] = mapped_column(Float, primary_key=True)
+    observed_at: Mapped[float] = mapped_column(Float)
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    payload_hash: Mapped[str] = mapped_column(String(64))
+    snapshot: Mapped[dict] = mapped_column(JSONB)
+    statistics: Mapped[dict] = mapped_column(JSONB)

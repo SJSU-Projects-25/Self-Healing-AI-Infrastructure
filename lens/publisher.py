@@ -47,7 +47,7 @@ def exclusive_state(path: Path):
             fcntl.flock(lock, fcntl.LOCK_UN)
 
 
-def validate_endpoint(value):
+def validate_endpoint(value, *, path="/api/v1/batches"):
     parsed = urlsplit(value)
     if parsed.username or parsed.password or parsed.query or parsed.fragment or not parsed.hostname:
         raise ValueError("Endpoint must be a URL without credentials, query, or fragment")
@@ -55,8 +55,8 @@ def validate_endpoint(value):
         parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1", "::1")
     ):
         raise ValueError("Use HTTPS, or HTTP on loopback for local development")
-    if parsed.path.rstrip("/") != "/api/v1/batches":
-        raise ValueError("Endpoint path must be /api/v1/batches")
+    if parsed.path.rstrip("/") != path:
+        raise ValueError(f"Endpoint path must be {path}")
     return value.rstrip("/")
 
 

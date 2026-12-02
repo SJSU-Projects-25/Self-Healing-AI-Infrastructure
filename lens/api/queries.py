@@ -16,6 +16,7 @@ from lens.storage.health import health_view
 from lens.storage.ingestion import BatchStore, IngestionConflict, Publisher
 from lens.storage.investigation import investigate
 from lens.storage.predictions import prediction_page
+from lens.storage.scheduler import overview as scheduler_overview
 
 Store = Annotated[BatchStore, Depends(get_store)]
 Reader = Annotated[Publisher, Depends(authenticate_reader)]
@@ -54,6 +55,10 @@ def create_query_router() -> APIRouter:
         publisher: Annotated[Publisher, Depends(authenticate)],
     ):
         return _call(store.finalize, publisher, run_id, outcome.state)
+
+    @router.get("/scheduler")
+    def scheduler(reader: Reader, store: Store):
+        return _call(scheduler_overview, store.engine, reader.cluster_id)
 
     @router.get("/cluster")
     def cluster(reader: Reader, store: Store):

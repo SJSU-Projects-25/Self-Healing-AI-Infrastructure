@@ -26,6 +26,7 @@ from lens.storage.models import (
     PublisherCredential,
     Run,
     SampleRecord,
+    SchedulerBucket,
     TrainingRollup,
     TrainingStepRecord,
 )
@@ -66,6 +67,7 @@ def database(migrated_engine):
     def clear():
         with migrated_engine.begin() as connection:
             for model in (
+                SchedulerBucket,
                 EvidenceWindow,
                 MetricRollup,
                 TrainingRollup,

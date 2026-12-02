@@ -913,8 +913,10 @@ test("run banner and opt-in browser alerts follow confirmation/recovery once acr
   ).toBeVisible();
   await page.getByLabel("Node filter").selectOption("g9");
   phase = "confirmed";
-  await page.clock.fastForward(6000);
-  await expect(banner).toContainText("1 confirmed model incident");
+  await page.clock.fastForward(2500);
+  await expect(banner).toContainText("1 confirmed model incident", {
+    timeout: 1000,
+  });
   await expect(banner).toContainText("g8");
   await expect
     .poll(() =>

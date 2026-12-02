@@ -160,7 +160,7 @@ export function RunAlerts({
             "Alert monitoring is unavailable. Incident state is unknown; retrying.",
           );
       } finally {
-        if (!abort.signal.aborted) timer = setTimeout(load, 5000);
+        if (!abort.signal.aborted) timer = setTimeout(load, 2000);
       }
     };
     load();

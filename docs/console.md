@@ -47,7 +47,7 @@ this button; rejected or unavailable permission leaves in-app alerts working.
 remembered locally when browser storage is available. No reader token enters
 the browser or notification content.
 
-The banner monitors the **selected run across all nodes** every five seconds,
+The banner monitors the **selected run across all nodes** every two seconds,
 using server time. It operates in Overview, Job captures and Instrumentation,
 even when Follow live is off or a chart/node/time filter is selected. Changing
 the selected run switches monitoring. Confirmed incidents and recent recoveries

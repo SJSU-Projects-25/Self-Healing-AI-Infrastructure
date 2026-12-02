@@ -220,6 +220,9 @@ def test_stale_is_not_recovery_but_delayed_contiguous_evidence_can_recover(datab
     from sqlalchemy import delete, insert
 
     with database.begin() as connection:
+        connection.execute(
+            update(PredictionRecord).values(processed_at=func.now() - timedelta(seconds=11))
+        )
         later = [
             dict(row)
             for row in connection.execute(
@@ -252,8 +255,9 @@ def test_stale_is_not_recovery_but_delayed_contiguous_evidence_can_recover(datab
 
 
 @pytest.mark.parametrize("resume", [True, False])
-def test_freshly_processed_suspicion_survives_batch_boundary_but_expires_on_silence(
-    database, capture, resume
+@pytest.mark.parametrize("boundary", [105, 106.5])
+def test_freshly_processed_incident_survives_batch_boundary_but_expires_on_silence(
+    database, capture, resume, boundary
 ):
     from sqlalchemy import delete, insert
 
@@ -262,15 +266,16 @@ def test_freshly_processed_suspicion_survives_batch_boundary_but_expires_on_sile
             dict(row)
             for row in c.execute(
                 select(PredictionRecord.__table__)
-                .where(PredictionRecord.measured_at >= 105)
+                .where(PredictionRecord.measured_at >= boundary)
                 .order_by(PredictionRecord.measured_at)
             ).mappings()
         ]
-        c.execute(delete(PredictionRecord).where(PredictionRecord.measured_at >= 105))
+        c.execute(delete(PredictionRecord).where(PredictionRecord.measured_at >= boundary))
     drain(database)
     with database.connect() as c:
         incident = c.execute(select(IncidentRecord.__table__)).mappings().one()
-        assert incident["status"] == "suspected" and incident["confirmed_at"] is None
+        assert incident["status"] == ("suspected" if boundary == 105 else "confirmed")
+        assert incident["confirmed_at"] == (None if boundary == 105 else 105.5)
     if resume:
         with database.begin() as c:
             c.execute(
@@ -289,4 +294,6 @@ def test_freshly_processed_suspicion_survives_batch_boundary_but_expires_on_sile
             )
         drain(database)
         with database.connect() as c:
-            assert c.scalar(select(IncidentRecord.status)) == "dismissed"
+            assert c.scalar(select(IncidentRecord.status)) == (
+                "dismissed" if boundary == 105 else "stale"
+            )

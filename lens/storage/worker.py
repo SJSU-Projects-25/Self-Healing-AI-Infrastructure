@@ -23,7 +23,7 @@ class Claim:
 
 
 class WorkQueue:
-    def __init__(self, engine, *, lease_seconds=60, max_attempts=3, settle_seconds=3):
+    def __init__(self, engine, *, lease_seconds=60, max_attempts=3, settle_seconds=1):
         if (
             not 1 <= lease_seconds <= 300
             or not 1 <= max_attempts <= 10

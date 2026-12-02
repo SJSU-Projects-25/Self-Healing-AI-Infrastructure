@@ -4,7 +4,7 @@ import time
 from datetime import timedelta
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from sqlalchemy import exists, func, or_, select, update
+from sqlalchemy import exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from lens.storage.models import (
@@ -366,8 +366,8 @@ class IncidentProcessor:
                 p.c.processed_at >= func.now() - timedelta(seconds=STALE),
             )
         )
-        # A five-second batch alone spans <5s; allow the next freshly processed batch to confirm.
-        can_expire = or_(i.c.confirmed_at.is_not(None), ~recently_processed)
+        # Processing latency is not silence; freshness of measurements is reported separately.
+        can_expire = ~recently_processed
         due = exists(
             select(i.c.id).where(
                 i.c.run_pk == c.c.run_pk,

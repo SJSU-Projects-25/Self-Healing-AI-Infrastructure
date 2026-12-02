@@ -1,5 +1,13 @@
 # LENS Implementation Backlog
 
+UI priority correction: **Live GPU & ML** is the primary default view. The all-node scheduler map/table is a secondary **All nodes** navigation view; it supplements measured GPU data and model labels rather than replacing them. Existing GPU dashboard panels and model alert polling stay mounted across navigation. All 30 production-container browser tests, TypeScript/Prettier and the production build pass; actual desktop/phone navigation was verified.
+
+Scheduler feed implemented December 1: ordinary login-side Slurm collection now publishes all 70 visible nodes, GPU/CPU allocations, reported load/free RAM, states/reasons and queue summaries. Schema 0008 stores five-minute scheduler summaries separately from GPU/model telemetry. The UI adds all-node map/table/search/partition/state filters and availability/allocation trends with honest detailed-collector coverage. A dedicated publisher runs without a GPU allocation; outage/restart recovery drained its queue with zero drops. Scheduler-driven transition alerts and richer per-node history remain next work. See [operation and recovery](cluster-rollout.md).
+
+Current December 1 update: the default live cluster workspace, all-live-job in-app/browser alerts, workload-lifetime Slurm launcher and schema 0007 server retention/rollups are implemented. Ordinary raw keeps 24 hours (measurement and receipt age); five-minute summaries and critical Label 2/incident context have no automatic expiry. Live validation job `178202` reports GPU/step metrics and actual saved-model outputs. See [the current handoff](project-info.md) and [workspace operations](live-workspace.md) for checks and deployment state. Next work is operational/model qualification, site-supported continuous coverage and durable hosting; older status entries below describe their original slices.
+
+December 1 polling/coverage follow-up: background refresh now retains mounted graphs and scoped last-good data; archives stay fixed while live status advances. All 27 production-container browser tests pass, including slow/error polling and scroll/focus checks. The UI explicitly labels allocation coverage. Full-cluster direct GPU telemetry is **not deployed**: the account's GPU partition QoS caps allocation at two nodes. Follow-up exploration established useful cluster-wide **scheduler** monitoring with ordinary access: 70 visible nodes, configured/allocated resources, load/free RAM and state/reason fields. Ashish has no administrator account or known shared metrics endpoint. The login-side scheduler feed and all-node view are now deployed; richer direct GPU/IB access, durable hosting and qualified multi-GPU/job mapping remain separate work. See [cluster rollout](cluster-rollout.md).
+
 Date: November 30, 2026. Architecture status: approved to begin implementation. Commits require separate explicit approval. See [the system design](implementation-plan.md) for data semantics and operational policies.
 
 Each numbered item is a reviewable work package. Some packages intentionally contain more than one commit: contracts, behavior, and integration should remain easy to review. Commit messages below are proposed messages, not a claim that implementation exists. Update this file with actual status, validation evidence, and commit IDs as work completes.
@@ -214,3 +222,44 @@ Before each Git commit, present the concrete changes, validation results, and pr
 Proposed coordination: Ashish owns application/deployment integration, Madhu supplies canonical HPC scripts and helps validate live collection, and Saim reviews feature/model changes and independent evaluation. These assignments need team agreement; they are not instructions sent to teammates.
 
 November 30 review checkpoint: source health timelines and scoped sustained detection summaries now use the saved predictions. Contention/pause periods shade GPU, node-port and completed-step charts; issue cards expose node, first/last observation, duration, observation count, recovery evidence and replay proxy provenance. Real Label 2 data produces two recovered source detections, not 480 incidents. The reader-scoped health endpoint computes bounded SQL projections under a consistent snapshot. Three new PostgreSQL tests cover sustained evidence, gaps, collector restarts, recovery, freshness and authorization; two browser tests cover charts, filtering and unknown errors. These are **read-time window-scoped detections**, not persisted incident transitions or delivered notifications. Durable incident identity/state, 5/10-minute context, acknowledgement and the controlled demo remain required next steps. This checkpoint is committed in `5649b73`. See [the current project handoff](project-info.md) for the consolidated state and continuation steps.
+
+
+## December 1 workload-scoped monitoring and live demo follow-up
+
+The user clarified the scope: collection follows useful GPU training jobs; no
+24/7 GPU reservation is required. Arbitrary job dependency diagnosis is outside
+the current communication-pattern classifier. See [the simple explanation](project-explained.md).
+
+Optional TLS SMTP delivery and schema 0009 add durable per-event/recipient
+receipts, bounded retries and live/replay/freshness/cluster isolation. Delivery
+is disabled until private sender credentials are supplied. The requested
+recipient is in ignored local configuration. See [email setup](email-alerts.md).
+
+The finite two-node [hardware demo](contention-demo.md) now runs training,
+rate-limited RDMA competition and recovery through real ingestion/model/incident
+processing. Initial run 178237 failed on a bootstrap-port collision (fixed and
+tested). Run 178238 produced real Label 2 predictions and a browser-handler
+alert, but shared-filesystem step-delivery lag prevented reliable incident
+recovery. Periodic source sync and bounded missing-step deferral fix that timing
+path; the final verification and exact results are in [the current handoff](project-info.md).
+No thresholds or measured values are overridden. Recorded-demo playback controls,
+independent model qualification and production notification delivery remain
+separate work.
+
+Final fresh hardware acceptance: `178252` completed naturally with 1,102 samples,
+25,678 steps, 363 actual contention outputs, two confirmed-then-recovered incidents
+and exactly two confirmation/two recovery browser-handler events. All 254
+Python/PostgreSQL tests pass. SMTP remains disabled as requested. Source/queue
+fixes improve compatibility, but transport tails (~35.7s observed) and transient
+stale/confirmed lifecycle noise remain latency/UX qualification work; no instant
+or production accuracy guarantee is established.
+
+
+## December 1 local commit checkpoint
+
+The workload/retention implementation is `ce621b5`, scheduler feed `864117c`,
+live console `3dc8b8f`, delivery/incident fixes `6e4983d`, finite hardware demo
+`539e0fe` and optional email `73e53ea`. All six implementation commits are signed
+and signature-verified; the accompanying documentation commit records the final
+handoff. Nothing was pushed. The user-level plain-language skill preference and
+ignored private credentials, runtime state and demo artifacts are outside Git.

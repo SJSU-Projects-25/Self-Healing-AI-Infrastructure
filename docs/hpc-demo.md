@@ -1,5 +1,7 @@
 # HPC to laptop demo
 
+For ordinary workload-lifetime collection, use [`scripts/start_monitoring.sh`](live-workspace.md#run-a-monitored-workload-on-sjsu). The scripts below retain their bounded synthetic-demo behavior. The new default UI auto-discovers live job sources; **History & evidence** handles saved runs and five-minute summaries. No cron or permanent node service is installed.
+
 This workflow runs the existing synthetic DDP workload and standard-library poller on two allocated P100 nodes, produces five-second JSON batches on the login node, forwards them over HTTPS, and charts the committed data locally. It requires no AWS resources or GPU-worker internet access. It demonstrates raw telemetry delivery, including measured GPU activity and IB counters; it does not demonstrate validated contention detection or incident alerts.
 
 ```text

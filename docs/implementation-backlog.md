@@ -263,3 +263,38 @@ live console `3dc8b8f`, delivery/incident fixes `6e4983d`, finite hardware demo
 and signature-verified; the accompanying documentation commit records the final
 handoff. Nothing was pushed. The user-level plain-language skill preference and
 ignored private credentials, runtime state and demo artifacts are outside Git.
+
+
+## Node-local live delivery and latency follow-up
+
+The one-command workload launcher now reads/publishes from compute-node local
+disk through a verified private SSH path, with per-node bounded buffering,
+closed-archive recovery and coordinated finalization. The live path bypasses
+shared-file visibility delay. Automatic Slurm requeue is disabled pending
+qualification; missing outcomes do not become successful completion. Tests
+cover retry receipts, unsafe archive rejection, cursor relocation and original
+batch identity preservation through repeated recovery.
+
+Incident expiry now separates continued processing from actual silence.
+Inference's initial queue wait is one second and alert polling two seconds;
+missing-step deferral and evidence-duration thresholds remain intact. All 265
+Python/PostgreSQL tests, all 30 production-console browser tests, TypeScript,
+Prettier, builds and lint/format checks pass. The latest real timing and final
+reconciliation are in [the current handoff](project-info.md) and
+[node-local operation](node-streaming.md). Further work is multi-run timing,
+overhead and forced-loss/outage qualification rather than additional UI features.
+
+
+Latest acceptance `178311`: 1,104 samples/25,818 steps, 603 healthy/361
+actual contention outputs, two recovered incidents and four deduplicated browser
+handler events. Confirmation 13.7s/recovery 14.4s; rendered-source P95
+7.3s with a 15.7s outlier. All queues drained and GPUs released. The
+20s confirmation target passed on the faster build; universal update timing and
+production accuracy remain unqualified. This follow-up is committed locally as recorded below.
+
+
+Node-local follow-up commits: `8948c60` (transport/recovery), `7bfa477`
+(processing/lifecycle timing) and `c64a833` (independent alert polling). All
+implementation signatures were verified. The accompanying documentation commit
+updates the handoff and localhost forwarding explanation. Nothing was pushed;
+private credentials/evidence and unrelated `tmp/` materials remain outside Git.

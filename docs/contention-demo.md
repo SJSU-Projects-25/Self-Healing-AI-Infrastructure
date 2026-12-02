@@ -3,7 +3,7 @@
 This is a real, bounded experiment, not scripted model output. Read
 [the plain-language explanation](project-explained.md) first.
 
-Use the normal private VPN/SSH/API route and upload the current source to a
+Use the current [node-local launcher](node-streaming.md) and normal private VPN/SSH/API route and upload the current source to a
 separate private project root as described in [live monitoring](live-workspace.md).
 The root needs the scoped publisher token and endpoint. Do not overwrite an
 active deployment. Start the normal API, model and incident workers and console.

@@ -36,7 +36,7 @@ Aligned graphs preserve missing buckets as gaps. Model cells expose counts by
 version and withholding status; a mixed bucket is not continuous health.
 
 Job/node/time filters affect charts and source coverage. Processing backlog and
-cluster alerts cover all observed live jobs. Alerts poll independently of those
+cluster alerts cover all observed live jobs. Alerts poll every two seconds independently of those
 filters; opt in with **Enable browser alerts**. Existing incidents establish a
 baseline without notifying on every page load. Replay and stale/future
 transitions are suppressed. Browser/macOS permission and an open tab are needed;
@@ -51,6 +51,13 @@ show retained raw evidence, not a reconstruction of expired ordinary detail;
 a visible notice links back to complete summary history.
 
 ## Run a monitored workload on SJSU
+
+**Current launcher:** [node-local live delivery](node-streaming.md) records and
+publishes directly on each allocated node through a private SSH route. Shared
+storage carries final status/recovery archives; the login coordinator closes the
+run after all node streams drain. The shared-file gateway description below
+also documents the older standalone/demo path and recovery primitives.
+
 
 Use the existing VPN/SSH/private forwarding runbook in [hpc-demo.md](hpc-demo.md).
 Upload sources into a new private project root, activate the site's Python
@@ -90,14 +97,14 @@ records to remain invisible to the gateway for over 30 seconds in the hardware
 demo. The inference worker also defers a live batch with missing completed-step
 inputs for at most 15 seconds after receipt when a training source is declared;
 this does not consume failure retries or block work on other runs. It then
-records genuinely missing inputs as unavailable. Incident suspicions also get
+records genuinely missing inputs as unavailable. Incident suspicions and confirmations also get
 up to ten seconds after fresh source predictions are processed to bridge batch
 boundaries: a five-second upload contains less than five seconds of sample span.
 Actual measurement gaps and unknown values still break continuity, and no further
 processed evidence expires the suspicion. These bounds do not guarantee
 an alert if the job stops completing steps.
 
-A detached login-host gateway reads shared files, batches/publishes them and
+In the older shared-file mode, a detached login-host gateway reads shared files, batches/publishes them and
 keeps SQLite state on private **local** `/tmp` disk, outside NFS. It survives
 the submitting SSH terminal. Managed raw segments, bounded child logs and the
 one-hour/256 MiB outbound ring use the existing collection policies. On outage,

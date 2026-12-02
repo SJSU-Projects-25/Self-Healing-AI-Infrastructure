@@ -100,6 +100,30 @@ def post_batch(endpoint, token, batch, *, timeout=15):
     return receipt
 
 
+def finalize_collection(endpoint, token_file, run_id, state):
+    from urllib.parse import quote
+
+    token = token_file.read_text().strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token):
+        raise ValueError("Invalid publisher token file")
+    base = validate_endpoint(endpoint).removesuffix("/batches")
+    request = Request(
+        base + "/runs/" + quote(run_id, safe="") + "/collection",
+        data=json.dumps({"state": state}).encode(),
+        method="POST",
+        headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+    )
+    try:
+        with build_opener(NoRedirect).open(request, timeout=15) as response:
+            result = json.loads(response.read(4097))
+            if response.status != 200 or result != {"run_id": run_id, "collection_state": state}:
+                raise ValueError("Unexpected collection receipt")
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError):
+        raise DeliveryError(
+            "Collection finalization not acknowledged; retrying", retryable=True
+        ) from None
+
+
 class Publisher:
     def __init__(self, endpoint, token_file: Path, state: Path, *, send=post_batch):
         self.endpoint = validate_endpoint(endpoint)

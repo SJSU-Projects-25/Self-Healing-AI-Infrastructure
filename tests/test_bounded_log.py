@@ -83,3 +83,44 @@ def test_termination_reaches_logged_child(tmp_path):
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGKILL)
         process.wait()
+
+
+def test_gateway_resume_appends_and_keeps_rotation_bounded(tmp_path):
+    path = tmp_path / "gateway.log"
+    assert (
+        bounded_log.run(path, [sys.executable, "-c", "print('before restart')"], max_bytes=1024)
+        == 0
+    )
+    assert (
+        bounded_log.run(
+            path, [sys.executable, "-c", "print('after restart')"], max_bytes=1024, resume=True
+        )
+        == 0
+    )
+    assert path.read_text() == "before restart\nafter restart\n"
+    assert (
+        bounded_log.run(
+            path,
+            [sys.executable, "-c", "print('x'*10000);print('final')"],
+            max_bytes=1024,
+            resume=True,
+        )
+        == 0
+    )
+    logs = list(tmp_path.glob("gateway.log*"))
+    assert len(logs) == 3 and all(p.stat().st_size <= 1024 for p in logs)
+    assert path.read_text().endswith("final\n")
+
+
+def test_resume_rejects_symlink_and_oversized_logs(tmp_path):
+    path = tmp_path / "gateway.log"
+    target = tmp_path / "archive"
+    target.write_text("preserve original")
+    path.symlink_to(target)
+    with pytest.raises(ValueError, match="symbolic link"):
+        bounded_log.run(path, [sys.executable, "-c", "pass"], resume=True)
+    assert target.read_text() == "preserve original"
+    path.unlink()
+    path.write_text("x" * 1025)
+    with pytest.raises(ValueError, match="bounded regular file"):
+        bounded_log.run(path, [sys.executable, "-c", "pass"], max_bytes=1024, resume=True)

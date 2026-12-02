@@ -68,6 +68,7 @@ class WorkQueue:
             .where(
                 batches.c.run_pk == runs.c.id,
                 batches.c.processing_status.in_(["pending", "processing"]),
+                batches.c.compacted_at.is_(None),
             )
             .order_by(batches.c.received_at, batches.c.id)
             .limit(1)

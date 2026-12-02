@@ -71,3 +71,46 @@ while True:time.sleep(0.05)
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGKILL)
         process.communicate()
+
+
+@pytest.mark.parametrize("workload_status", [0, 7])
+def test_monitored_workload_owns_collector_lifetime(tmp_path, workload_status):
+    project = Path(__file__).parents[1]
+    root = tmp_path / "deployment"
+    (root / "src").mkdir(parents=True)
+    (root / "src/telemetry_poller.py").write_text("""import os,signal,time
+from pathlib import Path
+Path(os.environ["TEST_PID_FILE"]).write_text(str(os.getpid()))
+signal.signal(signal.SIGTERM,lambda *args:exit(0))
+while True:time.sleep(0.02)
+""")
+    activate = tmp_path / "activate"
+    activate.write_text('export PATH="' + str(Path(sys.executable).parent) + ':$PATH"\n')
+    pid_file = tmp_path / "collector.pid"
+    env = {
+        **os.environ,
+        "LENS_ACTIVATE": str(activate),
+        "PYTHONPATH": str(project),
+        "TEST_PID_FILE": str(pid_file),
+    }
+    workload = f'import os,time;from pathlib import Path;p=Path(os.environ["TEST_PID_FILE"]);deadline=time.monotonic()+3\nwhile not p.exists() and time.monotonic()<deadline:time.sleep(0.01)\nassert p.exists();time.sleep(0.1);raise SystemExit({workload_status})'
+    result = subprocess.run(
+        [
+            "bash",
+            str(project / "scripts/run_monitored_node.sh"),
+            str(root),
+            str(tmp_path / "output"),
+            sys.executable,
+            "-c",
+            workload,
+        ],
+        env=env,
+        capture_output=True,
+        timeout=8,
+    )
+    assert result.returncode == workload_status, result.stderr.decode()
+    node = os.uname().nodename
+    assert (tmp_path / "output" / f"exit_code_{node}").read_text().strip() == str(workload_status)
+    assert (tmp_path / "output" / f"COMPLETE_{node}").exists()
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid_file.read_text()), 0)

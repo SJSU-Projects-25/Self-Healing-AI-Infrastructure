@@ -1,17 +1,19 @@
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
-from lens.api.app import authenticate_operator, authenticate_reader, get_store
+from lens.api.app import authenticate, authenticate_operator, authenticate_reader, get_store
+from lens.api.requests import BoundedJSONRoute
 from lens.contracts.health import HealthView
 from lens.contracts.incidents import IncidentDetail, Incidents
 from lens.contracts.investigation import Investigation
 from lens.contracts.predictions import PredictionPage
 from lens.contracts.queries import RunDetail, RunPage, SeriesResponse, TelemetryPage
-from lens.storage import incident_queries, queries
+from lens.contracts.telemetry import WireModel
+from lens.storage import incident_queries, queries, workspace
 from lens.storage.health import health_view
-from lens.storage.ingestion import BatchStore, Publisher
+from lens.storage.ingestion import BatchStore, IngestionConflict, Publisher
 from lens.storage.investigation import investigate
 from lens.storage.predictions import prediction_page
 
@@ -29,12 +31,60 @@ def _call(function, *args, **kwargs):
         return function(*args, **kwargs)
     except queries.RunNotFound:
         raise HTTPException(404, "Run not found") from None
+    except IngestionConflict:
+        raise
     except ValueError as error:
         raise HTTPException(422, str(error)) from None
 
 
+class CollectionOutcome(WireModel):
+    state: Literal["stopped", "failed"]
+
+
 def create_query_router() -> APIRouter:
     router = APIRouter(prefix="/api/v1", tags=["telemetry queries"])
+
+    publisher_router = APIRouter(route_class=BoundedJSONRoute)
+
+    @publisher_router.post("/runs/{run_id}/collection")
+    def collection(
+        run_id: RunID,
+        outcome: CollectionOutcome,
+        store: Store,
+        publisher: Annotated[Publisher, Depends(authenticate)],
+    ):
+        return _call(store.finalize, publisher, run_id, outcome.state)
+
+    @router.get("/cluster")
+    def cluster(reader: Reader, store: Store):
+        return _call(workspace.overview, store.engine, reader.cluster_id)
+
+    @router.get("/cluster/history")
+    def cluster_history(
+        reader: Reader, store: Store, start: Bound, end: Bound, node_id: Node = None
+    ):
+        return _call(
+            workspace.history,
+            store.engine,
+            reader.cluster_id,
+            start=start,
+            end=end,
+            node_id=node_id,
+        )
+
+    @router.get("/runs/{run_id}/history")
+    def run_history(
+        run_id: RunID, reader: Reader, store: Store, start: Bound, end: Bound, node_id: Node = None
+    ):
+        return _call(
+            workspace.history,
+            store.engine,
+            reader.cluster_id,
+            run_id=run_id,
+            start=start,
+            end=end,
+            node_id=node_id,
+        )
 
     @router.get("/runs/{run_id}/incidents", response_model=Incidents)
     def incidents(
@@ -206,4 +256,5 @@ def create_query_router() -> APIRouter:
             gpu_index=gpu_index,
         )
 
+    router.include_router(publisher_router)
     return router

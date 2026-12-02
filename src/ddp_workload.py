@@ -174,9 +174,9 @@ def parse_args():
     p = argparse.ArgumentParser(description="LENS data parallel training job")
     p.add_argument("--epochs",      type=int,   default=999,      help="Number of training epochs")
     p.add_argument("--batch-size",  type=int,   default=64,       help="Per-GPU batch size")
-    p.add_argument("--master-addr", type=str,   default="localhost", help="Master node hostname for the training job")
-    p.add_argument("--master-port", type=int,   default=29500,    help="Master port for the training job")
-    p.add_argument("--progress-dir", help="Opt in to synchronized per-rank step records")
+    p.add_argument("--master-addr", type=str,   default=os.environ.get("MASTER_ADDR", "localhost"), help="Master node hostname for the training job")
+    p.add_argument("--master-port", type=int,   default=int(os.environ.get("MASTER_PORT", "29500")),    help="Master port for the training job")
+    p.add_argument("--progress-dir", default=os.environ.get("LENS_PROGRESS_DIR"), help="Opt in to synchronized per-rank step records")
     p.add_argument("--training-session-id", default=os.environ.get("LENS_TRAINING_SESSION_ID", ""))
     p.add_argument("--progress-warmup-steps", type=int, default=5)
     p.add_argument("--rolling-recordings", action="store_true",

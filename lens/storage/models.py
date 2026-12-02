@@ -78,6 +78,9 @@ class Run(Base):
     last_received_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+    collection_state: Mapped[str] = mapped_column(String(16), server_default="unknown")
+    collection_ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    compacted_before: Mapped[float | None] = mapped_column(Float)
 
 
 class BatchRecord(Base):
@@ -118,6 +121,7 @@ class BatchRecord(Base):
     received_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+    compacted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class SampleRecord(Base):
@@ -330,3 +334,49 @@ class IncidentEvent(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     detail: Mapped[dict] = mapped_column(JSONB)
+
+
+class MetricRollup(Base):
+    __tablename__ = "metric_rollups"
+    run_pk: Mapped[UUID] = mapped_column(
+        ForeignKey("runs.id", ondelete="RESTRICT"), primary_key=True
+    )
+    node_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    gpu_index: Mapped[int] = mapped_column(Integer, primary_key=True)
+    bucket_start: Mapped[float] = mapped_column(Float, primary_key=True)
+    observations: Mapped[int] = mapped_column(BigInteger)
+    first_at: Mapped[float] = mapped_column(Float)
+    last_at: Mapped[float] = mapped_column(Float)
+    metrics: Mapped[dict] = mapped_column(JSONB)
+    predictions: Mapped[dict] = mapped_column(JSONB)
+
+
+class TrainingRollup(Base):
+    __tablename__ = "training_rollups"
+    run_pk: Mapped[UUID] = mapped_column(
+        ForeignKey("runs.id", ondelete="RESTRICT"), primary_key=True
+    )
+    node_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    training_session_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    rank: Mapped[int] = mapped_column(Integer, primary_key=True)
+    bucket_start: Mapped[float] = mapped_column(Float, primary_key=True)
+    observations: Mapped[int] = mapped_column(BigInteger)
+    valid_count: Mapped[int] = mapped_column(BigInteger)
+    warmup_count: Mapped[int] = mapped_column(BigInteger)
+    clock_adjusted_count: Mapped[int] = mapped_column(BigInteger)
+    sum_ms: Mapped[float | None] = mapped_column(Float)
+    min_ms: Mapped[float | None] = mapped_column(Float)
+    max_ms: Mapped[float | None] = mapped_column(Float)
+    items_processed: Mapped[int | None] = mapped_column(BigInteger)
+    first_at: Mapped[float] = mapped_column(Float)
+    last_at: Mapped[float] = mapped_column(Float)
+
+
+class EvidenceWindow(Base):
+    __tablename__ = "evidence_windows"
+    run_pk: Mapped[UUID] = mapped_column(
+        ForeignKey("runs.id", ondelete="RESTRICT"), primary_key=True
+    )
+    bucket_start: Mapped[float] = mapped_column(Float, primary_key=True)
+    reasons: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

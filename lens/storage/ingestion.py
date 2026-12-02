@@ -83,6 +83,42 @@ class BatchStore:
                 == 1
             )
 
+    def finalize(self, publisher, run_id, state):
+        from lens.storage.queries import RunNotFound
+
+        with self.engine.begin() as connection:
+            run = (
+                connection.execute(
+                    select(Run.__table__)
+                    .where(Run.cluster_id == publisher.cluster_id, Run.run_id == run_id)
+                    .with_for_update()
+                )
+                .mappings()
+                .first()
+            )
+            if run is None or not connection.scalar(
+                select(BatchRecord.id)
+                .where(BatchRecord.run_pk == run["id"], BatchRecord.publisher_id == publisher.id)
+                .limit(1)
+            ):
+                raise RunNotFound()
+            if run["mode"] != "live":
+                raise IngestionConflict("Only live collection can be finalized")
+            if (
+                run["collection_state"] in ("stopped", "failed")
+                and run["collection_state"] != state
+            ):
+                raise IngestionConflict("Collection already finalized with another outcome")
+            connection.execute(
+                update(Run)
+                .where(Run.id == run["id"])
+                .values(
+                    collection_state=state,
+                    collection_ended_at=func.coalesce(Run.collection_ended_at, func.now()),
+                )
+            )
+        return {"run_id": run_id, "collection_state": state}
+
     def accept(self, batch: TelemetryBatch, publisher: Publisher) -> BatchReceipt:
         if batch.cluster_id != publisher.cluster_id or publisher.permission != "publish":
             raise PermissionError("Publisher is not authorized for this cluster")
@@ -149,6 +185,20 @@ class BatchStore:
                     raise IngestionConflict("Batch identity already exists with different content")
             else:
                 is_progress = isinstance(batch, TrainingProgressBatch)
+                if run["collection_state"] in ("stopped", "failed"):
+                    raise IngestionConflict("Collection is finalized; use a new run")
+                times = (
+                    [event.completed_at for event in batch.events]
+                    if is_progress
+                    else [sample.timestamp for sample in batch.samples]
+                )
+                if (
+                    run["compacted_before"] is not None
+                    and min(times) < run["compacted_before"] + 300
+                ):
+                    raise IngestionConflict(
+                        "Detailed history has expired; import late data as a new replay run"
+                    )
                 projected = (project_progress if is_progress else project_samples)(
                     connection, batch, run, record["id"]
                 )
@@ -164,6 +214,7 @@ class BatchStore:
                     .where(runs.c.id == run["id"])
                     .values(
                         **projected,
+                        collection_state="collecting" if batch.mode == "live" else "unknown",
                         expected_sources=[
                             {"node_id": node, "gpu_index": gpu} for node, gpu in sorted(sources)
                         ],

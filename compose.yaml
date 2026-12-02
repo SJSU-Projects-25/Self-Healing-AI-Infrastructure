@@ -104,6 +104,22 @@ services:
     mem_limit: 192m
     cpus: 0.5
 
+  retention:
+    profiles: ["worker"]
+    image: lens-api:local
+    user: "${LOCAL_UID:?Set LOCAL_UID to your user ID}:${LOCAL_GID:?Set LOCAL_GID to your group ID}"
+    environment:
+      LENS_DATABASE_URL_FILE: /run/secrets/database_url
+    secrets: [database_url]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    command: ["python", "-m", "lens.retention_worker"]
+    init: true
+    restart: unless-stopped
+    mem_limit: 192m
+    cpus: 0.5
+
   migrate:
     image: lens-api:local
     build:

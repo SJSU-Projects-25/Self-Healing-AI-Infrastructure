@@ -15,15 +15,18 @@ from lens.storage.database import make_engine
 from lens.storage.ingestion import BatchStore
 from lens.storage.models import (
     BatchRecord,
+    EvidenceWindow,
     IncidentCursor,
     IncidentEvent,
     IncidentRecord,
     IncidentStream,
     InferenceModel,
+    MetricRollup,
     PredictionRecord,
     PublisherCredential,
     Run,
     SampleRecord,
+    TrainingRollup,
     TrainingStepRecord,
 )
 
@@ -63,6 +66,9 @@ def database(migrated_engine):
     def clear():
         with migrated_engine.begin() as connection:
             for model in (
+                EvidenceWindow,
+                MetricRollup,
+                TrainingRollup,
                 IncidentEvent,
                 IncidentRecord,
                 IncidentStream,

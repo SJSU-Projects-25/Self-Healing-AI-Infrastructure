@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -10,7 +11,7 @@ from pathlib import Path
 from lens.collection import BatchProducer
 from lens.contracts import parse_batch
 from lens.progress_collection import ProgressProducer
-from lens.publisher import DeliveryError, Publisher, exclusive_state
+from lens.publisher import DeliveryError, Publisher, exclusive_state, finalize_collection
 from lens.recording import recording_paths, retire_segments
 from lens.spool import RollingSpool
 
@@ -19,6 +20,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--job-id", required=True)
+    parser.add_argument("--run-id")
+    parser.add_argument("--allocation-lifetime", action="store_true")
     parser.add_argument("--nodes", type=int, default=2)
     parser.add_argument("--endpoint", required=True)
     parser.add_argument("--max-seconds", type=int, default=240)
@@ -37,6 +40,31 @@ def main():
         parser.error("Use a numeric job ID, 1–3 nodes, and a nonnegative lifetime")
     if args.max_seconds == 0 and not (args.rolling_spool and args.state_dir):
         parser.error("Running until allocation completion requires --rolling-spool and --state-dir")
+    run_id = args.run_id or "hpc-demo-" + args.job_id
+    from pydantic import TypeAdapter
+
+    from lens.contracts.telemetry import Identifier
+
+    TypeAdapter(Identifier).validate_python(run_id)
+    last_check, scheduler_done = 0.0, False
+
+    def allocation_done():
+        nonlocal last_check, scheduler_done
+        if args.allocation_lifetime and time.monotonic() - last_check > 10:
+            last_check = time.monotonic()
+            try:
+                result = subprocess.run(
+                    ["squeue", "--noheader", "--jobs", args.job_id, "--format=%i"],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                return False
+            if result.returncode == 0:
+                scheduler_done = not result.stdout.strip()
+        return scheduler_done
+
     os.umask(0o077)
     run = args.root / "results" / args.job_id
     state = args.state_dir or Path("/tmp") / f"lens-demo-{os.getuid()}-{args.job_id}"
@@ -54,6 +82,9 @@ def main():
             nodes = [path.read_text().strip() for path in source_files]
             if all(nodes):
                 break
+        if allocation_done():
+            print("Allocation ended before sources started", file=sys.stderr)
+            return 1
         time.sleep(1)
     else:
         print("No allocated sources started before the demo deadline", file=sys.stderr)
@@ -69,7 +100,7 @@ def main():
             state / "producer.db",
             output,
             cluster_id="sjsu",
-            run_id="hpc-demo-" + args.job_id,
+            run_id=run_id,
             job_id=args.job_id,
             sources=sources,
             schema_version=args.schema_version,
@@ -81,7 +112,7 @@ def main():
                 state / "progress.db",
                 progress_output,
                 cluster_id="sjsu",
-                run_id="hpc-demo-" + args.job_id,
+                run_id=run_id,
                 job_id=args.job_id,
                 training_session_id=(run / "training_session_id").read_text().strip(),
                 expected_ranks=[
@@ -95,11 +126,21 @@ def main():
         producers = [producer, progress] if progress else [producer]
         rolling = RollingSpool(producers, publisher) if args.rolling_spool else None
         retry_at, retry_delay = 0.0, 1.0
+        allocation_ended = None
         try:
             while time.monotonic() < deadline:
                 if rolling:
                     rolling.maintain()
-                done = len(list(run.glob("COMPLETE_*"))) == args.nodes
+                done = len(list(run.glob("COMPLETE_*"))) == args.nodes or allocation_done()
+                if done and args.allocation_lifetime:
+                    if allocation_ended is None:
+                        allocation_ended = time.monotonic()
+                    elif time.monotonic() - allocation_ended > 3600:
+                        print(
+                            "Post-allocation delivery deadline reached; state retained",
+                            file=sys.stderr,
+                        )
+                        return 75
                 caught_up = True
                 for path in recording_paths(run, "telemetry_*.csv", rolling=bool(rolling)):
                     count = producer.read_file(path, final=done)
@@ -185,11 +226,30 @@ def main():
                         for path in run.glob("exit_code_*")
                         if path.read_text().strip() != "0"
                     ]
+                    if args.allocation_lifetime:
+                        if len(list(run.glob("COMPLETE_*"))) != args.nodes:
+                            failures.append("missing_node_completion")
+                        loss = rolling and any(
+                            values["records"]
+                            for stream in rolling.status()["streams"].values()
+                            for reason, values in stream["statistics"].items()
+                            if reason != "acknowledged"
+                        )
+                        try:
+                            finalize_collection(
+                                args.endpoint,
+                                args.root / "publisher_token",
+                                run_id,
+                                "failed" if failures or loss else "stopped",
+                            )
+                        except DeliveryError:
+                            time.sleep(5)
+                            continue
                     print(
                         json.dumps(
                             {
                                 "complete": True,
-                                "run_id": "hpc-demo-" + args.job_id,
+                                "run_id": run_id,
                                 "sources": nodes,
                                 "workload_failures": failures,
                                 "state": str(state),

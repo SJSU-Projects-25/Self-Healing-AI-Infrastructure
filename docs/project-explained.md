@@ -1,5 +1,8 @@
 # LENS in plain language
 
+To run it yourself, follow the [team user guide](team-user-guide.md), including
+setup, live contention, alerts and completion checks.
+
 When several GPUs train one model together, each GPU does part of the work.
 They regularly exchange updates before continuing. Imagine two people writing
 one report: both must finish their section before they can agree on the next

@@ -169,6 +169,11 @@ Private state is under `spool/live-workspace/`: pre-0007 custom-format database 
 
 ## Start on another machine
 
+For a sequential first-time walkthrough and repeat-run checklist, use the
+[team user guide](team-user-guide.md). It covers the private laptop/HPC route,
+new credentials, source deployment, real contention, browser alerts, final
+delivery checks and safe cleanup. SMTP remains a separate optional setup.
+
 1. Obtain the committed branch through an approved Git transfer, clone/fetch it, and check out the intended commit. Inspect `git status` before editing. Read root `AGENTS.md`, this file and any applicable subdirectory instructions. A local commit is not available remotely until an authorized push or other transfer occurs.
 2. Install Docker/Compose, Python 3.11 and uv. Native console work additionally needs Node/npm; the container build uses pinned Node 24. Match runtime versions when loading the saved model.
 3. Create a **new empty local stack**, or restore a private database backup together with its matching existing secrets. Do not generate replacement credentials over an existing database volume. For upgrades follow [migration and backup instructions](monitoring.md#upgrade-an-existing-local-stack).
@@ -347,6 +352,16 @@ Suggested continuation instruction:
 > Read AGENTS.md and docs/project-info.md, inspect git status and recent commits, then implement the first unfinished item in Required next work. Preserve local state, distinguish historical detections from current alerts, update the handoff after the feature, run appropriate checks and leave changes uncommitted until I explicitly approve committing them.
 
 ## Feature history and references
+
+- December 1 team documentation: added a complete operator guide for a fresh
+  laptop/account and repeated demos, linked from the README, plain-language
+  explanation and contention runbook. Commands were checked against the current
+  CLI, Compose services and launcher. All 13 shell blocks pass Bash syntax
+  checks; relative links/heading anchors, credential CLI options, Compose config
+  and the tracked-source upload archive were validated. No fresh cluster
+  allocation, server provisioning, OS notification
+  or SMTP delivery test was performed for this documentation-only update.
+  Schema, model and application behavior are unchanged.
 
 - December 1 node-side live delivery: moved recording/journals/publishing onto each allocated node; verified private compute-to-login SSH forwarding, global rank placement, token-free closed archives, automatic bounded recovery and coordinated finalization. The one-command launcher prints the dashboard/run ID and passes its mode explicitly through tmux. Confirmed lifecycle expiry now distinguishes active processing from actual silence. Current acceptance results are recorded above; schema/model/wire versions remain unchanged; implementation is committed in `8948c60`, `7bfa477` and `c64a833`.
 

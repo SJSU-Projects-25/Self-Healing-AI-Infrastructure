@@ -2,6 +2,8 @@
 
 This is a real, bounded experiment, not scripted model output. Read
 [the plain-language explanation](project-explained.md) first.
+For first-time setup and a complete operator walkthrough, use the
+[team user guide](team-user-guide.md).
 
 Use the current [node-local launcher](node-streaming.md) and normal private VPN/SSH/API route and upload the current source to a
 separate private project root as described in [live monitoring](live-workspace.md).
@@ -70,7 +72,7 @@ and outbound loss counters. Do not delete local state before reconciliation.
 Measure injection-to-first-abnormal-output, sustained-confirmation time and
 observed dashboard/notification time separately. The first 30 seconds are model
 warmup. Five-second batching, server processing and five-second sustained
-confirmation make this near-real-time. Browser alerts also poll every five
+confirmation make this near-real-time. Browser alerts poll every two
 seconds; actual OS delivery needs an open tab and user permission.
 
 **A successful network test does not guarantee Label 2.** Accept only the actual

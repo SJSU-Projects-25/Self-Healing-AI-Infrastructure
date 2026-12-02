@@ -1,5 +1,8 @@
 # LENS in plain language
 
+To run it yourself, follow the [team user guide](team-user-guide.md), including
+setup, live contention, alerts and completion checks.
+
 When several GPUs train one model together, each GPU does part of the work.
 They regularly exchange updates before continuing. Imagine two people writing
 one report: both must finish their section before they can agree on the next
@@ -21,7 +24,9 @@ investigate communication problems.** It does not need to reserve GPUs forever.
    GPU memory and InfiniBand communication counters. A few lines in the training
    program record how long each completed training step took. The collector
    starts and stops with that job.
-3. **Measurements go to our server every five seconds.** A bounded local buffer
+3. **Measurements go to our server in five-second batches.** The collector sends
+   them from the GPU node through the private connection; the live path no longer
+   waits for shared files to become visible elsewhere. A bounded local buffer
    handles temporary delivery outages. It keeps at most an hour of pending data
    within its byte budget; longer outages can discard old data, with loss counts.
 4. **The saved model classifies compatible measurements.** Its current patterns
@@ -47,8 +52,8 @@ results and limitations in [the handoff](project-info.md).
 
 This is **near-real-time**, not instant. The model needs 30 seconds of contiguous
 usable history first. Five-second uploads, processing and five seconds of
-sustained abnormal evidence add delay before confirmation; the UI polls every
-five seconds. Missing data or a backlog can make detection slower or unavailable.
+sustained abnormal evidence add delay before confirmation. Metric panels refresh
+every five seconds, while alerts check every two seconds. Missing data or a backlog can make detection slower or unavailable.
 
 The model recognizes learned patterns. A Label 2 prediction is evidence worth
 investigating, not proof of a particular broken cable or guilty process.
@@ -70,3 +75,43 @@ The experiment succeeds as an alert demonstration only if the actual model
 produces sustained abnormal evidence and an alert is observed. A slowdown alone
 is not enough, and we never replace the model's output with a scripted label.
 The demo reserves real GPUs and uses shared network capacity while active.
+
+
+## Start a monitored training job
+
+The [one-command workflow](node-streaming.md) starts your training program and
+collectors together and prints the dashboard link. The server is already running
+as a separate service. When training finishes, collectors drain their buffers,
+the server records the final outcome, and the GPUs are released. Closed recovery
+archives help deliver pending data after a temporary server outage.
+
+The first node-local test showed new source measurements on screen in about
+seven seconds and confirmed the controlled communication problem in about
+nineteen seconds. Those are measured examples; outages, model warmup and new
+workloads can change the delay. Actual OS/email delivery needs separate setup.
+
+
+On the latest tested build, the controlled problem reached the alert handler in
+about 14 seconds and recovery in about 14 seconds. Most observed on-screen source
+updates were within about seven seconds; a slower update still occurred. Treat
+these as measured examples, not guarantees for every job or network condition.
+
+
+## How the cluster reaches a backend on your laptop
+
+`localhost` means the computer where that connection is made. The GPU node's
+localhost and your Mac's localhost are different addresses. Configured SSH
+forwards connect them:
+
+```text
+GPU collector POSTs to its localhost:<temporary port>/api/v1/batches
+    → SSH forward to HPC login-node localhost:18000
+    → reverse SSH forward to your Mac localhost:8000
+    → API container
+```
+
+The Mac-to-HPC SSH connection runs through the VPN VM. The collector does not
+need to discover the Mac's IP address: the configured forwarding route carries
+its requests back through that connection. Requests still require a scoped
+publisher token. Your Mac, API, VPN and tunnels must stay available for live
+delivery; temporary outages use the bounded buffer and retries.

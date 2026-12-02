@@ -423,3 +423,23 @@ def test_step_wait_expires_and_other_runs_continue(database, publisher, batch_pa
             )
             == 80
         )
+
+
+def test_default_queue_accepts_settled_work_without_three_second_delay(
+    database, publisher, batch_payload, model
+):
+    payload = seed(database, publisher, batch_payload)
+    worker = InferenceWorker(database, model)
+    with database.begin() as c:
+        c.execute(update(BatchRecord).values(received_at=func.now() - timedelta(seconds=1.5)))
+    assert worker.process_once()
+    payload["batch_sequence"] = 2
+    store = BatchStore(database)
+    store.accept(TelemetryBatch.model_validate(payload), store.authenticate(publisher[0]))
+    with database.begin() as c:
+        c.execute(
+            update(BatchRecord)
+            .where(BatchRecord.batch_sequence == 2)
+            .values(received_at=func.now() + timedelta(seconds=1))
+        )
+    assert not worker.process_once()

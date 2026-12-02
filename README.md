@@ -2,13 +2,17 @@
 
 CMPE 295A/B Master's Project — San Jose State University
 
+**Run the project:** [team user guide](docs/team-user-guide.md) — first-time setup,
+live GPU training, controlled network contention, model predictions, alerts,
+completion checks and cleanup. Start here for the current end-to-end workflow.
+
 Start here: [current project information and handoff](docs/project-info.md). It records the implemented system, setup on another machine, verification, limitations and next work, and must be updated after every feature.
 
 Implementation planning: [system design](docs/implementation-plan.md) and [implementation backlog](docs/implementation-backlog.md). The first release covers monitoring and alerting, with external inference and containerized application services; automatic remediation is deferred. Implementation began on November 30, 2026.
 
 Implementation includes the locked development environment, telemetry contract, legacy replay adapter, authenticated PostgreSQL ingestion/query APIs, and a Streamlit monitoring workspace. See [local development](docs/development.md), [local API setup](docs/ingestion.md), [monitoring setup](docs/monitoring.md), and [the ingestion contract](docs/contracts.md) for setup, checks, and current capabilities.
 
-The optional [inference worker](docs/ingestion.md#asynchronous-saved-model-inference) now processes the durable batch inbox using the saved three-class model, stores versioned probabilities and eligibility reasons, and exposes them in the React console. The console also shows per-source health timelines, sustained detection/recovery evidence and aligned chart bands. The serving bundle and live input adaptation are experimental; durable incident history, saved model context and operator-only acknowledgement are available. External notifications and Label 2 demo controls follow separately.
+The [inference worker](docs/ingestion.md#asynchronous-saved-model-inference) processes the durable batch inbox using the saved three-class model, stores versioned probabilities and eligibility reasons, and exposes them in the React console. The console also shows per-source health timelines, sustained detection/recovery evidence and aligned chart bands. The serving bundle and live input adaptation are experimental; durable incident history, in-app/browser alerts and a finite real contention demo are available. Optional SMTP email is implemented but disabled until credentials are configured.
 
 For the temporary GPU-cluster-to-laptop path without AWS, see the [HPC HTTPS demo](docs/hpc-demo.md).
 
@@ -26,13 +30,17 @@ Opt-in per-rank recording now supplies distinct completed steps through `trainin
  
 ## Overview
  
-This is a closed-loop infrastructure monitoring system designed for distributed AI training clusters. It implements the MAPE-K autonomic control framework — Monitor, Analyze, Plan, Execute — to detect network-induced GPU stalls, attribute their root cause, and trigger bounded corrective actions without requiring administrator access.
- 
-This repository contains the **Monitor layer** — the telemetry collection pipeline that continuously polls GPU performance metrics and InfiniBand hardware counters from all nodes in a distributed training job, producing a labeled time-series dataset for downstream ML classification.
+This project monitors distributed AI training and helps investigate communication
+slowdowns without administrator access. Its longer-term design follows MAPE-K
+(Monitor, Analyze, Plan, Execute); the current release provides monitoring,
+model classifications and alerts, with automatic corrective actions deferred.
 
-**Analyze layer** TBD
-**Plan layer** TBD
-**Execute layer** TBD
+The current implementation collects GPU, InfiniBand and completed-step measurements
+while an authorized training job runs, sends them to the API, classifies eligible
+data with a saved model, and shows live graphs and sustained incident alerts.
+Automatic remediation remains deferred. The legacy collector layout and commands
+below describe the original collection pipeline; use the team guide above for
+the complete current system.
  
 ---
 ## Repository Structure

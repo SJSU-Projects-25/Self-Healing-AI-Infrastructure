@@ -336,6 +336,20 @@ class IncidentEvent(Base):
     detail: Mapped[dict] = mapped_column(JSONB)
 
 
+class EmailDelivery(Base):
+    __tablename__ = "email_deliveries"
+    __table_args__ = (CheckConstraint("status IN ('pending','sent','expired')", name="status"),)
+    event_id: Mapped[UUID] = mapped_column(ForeignKey("incident_events.id"), primary_key=True)
+    recipient: Mapped[str] = mapped_column(String(254), primary_key=True)
+    status: Mapped[str] = mapped_column(String(16), server_default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, server_default="0")
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(String(64))
+
+
 class MetricRollup(Base):
     __tablename__ = "metric_rollups"
     run_pk: Mapped[UUID] = mapped_column(

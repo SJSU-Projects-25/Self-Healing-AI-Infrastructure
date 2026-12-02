@@ -2,7 +2,7 @@ from sqlalchemy import Engine, create_engine
 
 from lens.settings import Settings
 
-SCHEMA_REVISION = "0008_scheduler_feed"
+SCHEMA_REVISION = "0009_email_delivery"
 
 
 def make_engine(settings: Settings) -> Engine:

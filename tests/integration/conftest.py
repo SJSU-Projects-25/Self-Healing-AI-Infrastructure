@@ -15,6 +15,7 @@ from lens.storage.database import make_engine
 from lens.storage.ingestion import BatchStore
 from lens.storage.models import (
     BatchRecord,
+    EmailDelivery,
     EvidenceWindow,
     IncidentCursor,
     IncidentEvent,
@@ -67,6 +68,7 @@ def database(migrated_engine):
     def clear():
         with migrated_engine.begin() as connection:
             for model in (
+                EmailDelivery,
                 SchedulerBucket,
                 EvidenceWindow,
                 MetricRollup,

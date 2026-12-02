@@ -1,9 +1,10 @@
 """Transactional, checkpointed incident policy over immutable model outputs."""
 
 import time
+from datetime import timedelta
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from sqlalchemy import exists, func, select, update
+from sqlalchemy import exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from lens.storage.models import (
@@ -354,6 +355,19 @@ class IncidentProcessor:
                 p.c.ingest_order > c.c.last_ingest_order,
             )
         )
+        recently_processed = exists(
+            select(p.c.sample_id).where(
+                p.c.run_pk == i.c.run_pk,
+                p.c.model_version == i.c.model_version,
+                p.c.node_id == i.c.node_id,
+                p.c.gpu_index == i.c.gpu_index,
+                p.c.collector_session_id == i.c.collector_session_id,
+                p.c.measured_at >= i.c.last_at,
+                p.c.processed_at >= func.now() - timedelta(seconds=STALE),
+            )
+        )
+        # A five-second batch alone spans <5s; allow the next freshly processed batch to confirm.
+        can_expire = or_(i.c.confirmed_at.is_not(None), ~recently_processed)
         due = exists(
             select(i.c.id).where(
                 i.c.run_pk == c.c.run_pk,
@@ -361,6 +375,7 @@ class IncidentProcessor:
                 i.c.policy_version == POLICY,
                 i.c.status.in_(["suspected", "confirmed"]),
                 i.c.last_at < time.time() - STALE,
+                can_expire,
             )
         )
         cursor = (
@@ -384,6 +399,7 @@ class IncidentProcessor:
                     i.c.policy_version == POLICY,
                     i.c.status.in_(["suspected", "confirmed"]),
                     i.c.last_at < time.time() - STALE,
+                    can_expire,
                 )
                 .limit(100)
                 .with_for_update()

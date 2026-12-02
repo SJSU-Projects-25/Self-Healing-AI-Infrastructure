@@ -6,6 +6,7 @@ import logging
 import os
 import time
 from collections import defaultdict
+from datetime import UTC, datetime
 
 from sqlalchemy import and_, func, select
 
@@ -195,6 +196,15 @@ class InferenceWorker:
                 for targets in groups.values():
                     self.queue.heartbeat(claim)
                     results.extend(self._stream(claim, run, targets))
+            # Separate streams can arrive out of order; withhold final missing-step output briefly.
+            if (
+                run["mode"] == "live"
+                and run["training_sources"]
+                and (datetime.now(UTC) - record["received_at"]).total_seconds() < 15
+                and any(r["reason"] == "completed_step_missing_or_stale" for r in results)
+            ):
+                self.queue.defer_for_steps(claim)
+                return True
             self.queue.finish(claim, results, self.model)
             logger.info(
                 "Batch processed",

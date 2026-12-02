@@ -27,7 +27,7 @@ def digest(value):
     return hashlib.sha256(value).hexdigest()
 
 
-def convert_row(row, *, session, sequence, job_id, include_context=False):
+def convert_row(row, *, session, sequence, job_id, include_context=False, expected_gpu_index=None):
     if row.get("job_id") != job_id:
         raise ValueError("CSV job_id differs from the configured job")
     if "collector_session_id" in row or "sample_sequence" in row:
@@ -36,6 +36,21 @@ def convert_row(row, *, session, sequence, job_id, include_context=False):
     timestamp = float(row["timestamp"])
     node = TypeAdapter(Identifier).validate_python(row["node_id"])
     gpu = int(row["gpu_index"])
+    unavailable = gpu == -1 and expected_gpu_index is not None
+    if unavailable:
+        if any(
+            row.get(name, "").strip()
+            for name in (
+                "gpu_util_pct",
+                "gpu_mem_used_mb",
+                "gpu_mem_total_mb",
+                "gpu_uuid",
+                "gpu_model",
+            )
+        ):
+            raise ValueError("Unknown-GPU failure row must not contain device measurements")
+        # A sole declared source supplies the slot, never a fabricated GPU reading.
+        gpu = expected_gpu_index
     values, quality = {}, {}
     for name in METRICS:
         raw = row.get(name, "")
@@ -47,8 +62,10 @@ def convert_row(row, *, session, sequence, job_id, include_context=False):
         if value is not None and (not math.isfinite(value) or value < 0):
             value = None
             quality[name] = "counter_reset" if name.startswith("ib_") else "read_error"
-        if gpu == -1 and name.startswith("gpu_"):
+        if (gpu == -1 or unavailable) and name.startswith("gpu_"):
             value = None
+            if unavailable:
+                quality[name] = "read_error"
         values[name] = value
         if value is None:
             quality.setdefault(name, "not_collected")
@@ -81,7 +98,7 @@ def convert_row(row, *, session, sequence, job_id, include_context=False):
     }
     if include_context:
         context = None
-        if gpu != -1:
+        if gpu != -1 and not unavailable:
             raw = row.get("gpu_mem_total_mb", "").strip()
             total, reason = None, "not_collected"
             if raw:
@@ -226,12 +243,20 @@ class BatchProducer:
                 values = next(csv.reader([line.decode("utf-8").strip()]))
                 if len(values) != len(header):
                     raise ValueError("Complete CSV row has the wrong number of fields")
+                row = dict(zip(header, values, strict=True))
+                declared = [
+                    source["gpu_index"]
+                    for source in self.config["sources"]
+                    if source["node_id"] == row["node_id"]
+                ]
+                expected_gpu = declared[0] if len(declared) == 1 and declared[0] >= 0 else None
                 sample = convert_row(
-                    dict(zip(header, values, strict=True)),
+                    row,
                     session=session,
                     sequence=sequence,
                     job_id=self.config["job_id"],
                     include_context=self.schema_version == "telemetry-v2",
+                    expected_gpu_index=expected_gpu,
                 )
                 # Use the public contract before committing a source cursor.
                 sample_type = (

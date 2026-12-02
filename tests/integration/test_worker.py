@@ -187,6 +187,10 @@ def test_live_completed_steps_are_joined_backward_and_missing_inputs_remain_unkn
     store.accept(
         TrainingProgressBatch.model_validate(progress_payload), store.authenticate(publisher[0])
     )
+    with database.begin() as connection:
+        connection.execute(
+            update(BatchRecord).values(received_at=func.now() - timedelta(seconds=16))
+        )
     while worker.process_once():
         pass
     with database.connect() as connection:
@@ -292,3 +296,130 @@ def test_inference_projection_can_be_rebuilt_after_schema_rollback(
             ).order_by(PredictionRecord.sample_id)
         ).all()
     assert after == before
+
+
+def test_gpu_read_failure_reaches_model_as_unavailable_not_healthy(
+    database, publisher, batch_payload, model
+):
+    from lens.collection import convert_row
+
+    payload = seed(database, publisher, batch_payload)
+    worker = InferenceWorker(database, model, queue=WorkQueue(database, settle_seconds=0))
+    assert worker.process_once()
+    missing = convert_row(
+        dict(
+            timestamp="141.1",
+            node_id="g8",
+            job_id="example-job",
+            gpu_index="-1",
+            gpu_util_pct="",
+            gpu_mem_used_mb="",
+            collector_session_id=payload["samples"][0]["collector_session_id"],
+            sample_sequence="80",
+        ),
+        session="unused",
+        sequence=80,
+        job_id="example-job",
+        expected_gpu_index=0,
+    )
+    payload.update(batch_sequence=2, window_start=141.0, window_end=142.0, samples=[missing])
+    store = BatchStore(database)
+    store.accept(TelemetryBatch.model_validate(payload), store.authenticate(publisher[0]))
+    assert worker.process_once()
+    with database.connect() as c:
+        result = (
+            c.execute(
+                select(PredictionRecord.__table__).where(
+                    PredictionRecord.sample_id == missing["sample_id"]
+                )
+            )
+            .mappings()
+            .one()
+        )
+    assert result["status"] == "unavailable" and result["predicted_state"] is None
+    assert result["probabilities"] is None
+
+
+def test_late_step_stream_waits_without_spending_failure_retries(
+    database, publisher, batch_payload, progress_payload, model
+):
+    seed(database, publisher, batch_payload, missing_steps=True)
+    template = progress_payload["events"][0]
+    with database.begin() as c:
+        c.execute(
+            update(Run).values(
+                training_sources=[
+                    dict(
+                        rank=0,
+                        node_id="g8",
+                        training_session_id=progress_payload["training_session_id"],
+                    )
+                ]
+            )
+        )
+    queue = WorkQueue(database, settle_seconds=0)
+    worker = InferenceWorker(database, model, queue=queue)
+    assert worker.process_once()
+    with database.begin() as c:
+        row = c.execute(select(BatchRecord.__table__)).mappings().one()
+        assert row["processing_status"] == "pending" and row["processing_attempts"] == 0
+        assert c.scalar(select(func.count()).select_from(PredictionRecord)) == 0
+        c.execute(update(BatchRecord).values(next_attempt_at=func.now() - timedelta(seconds=1)))
+    progress_payload.update(expected_ranks=[dict(rank=0, node_id="g8")], window_end=141.0)
+    progress_payload["events"] = [
+        {
+            **template,
+            "event_id": f"late-step-{index}",
+            "step_sequence": index + 1,
+            "completed_at": 100.4 + index * 0.5,
+            "started_at": 100.38 + index * 0.5,
+            "duration_ms": 20.0,
+            "quality": "valid",
+        }
+        for index in range(80)
+    ]
+    store = BatchStore(database)
+    store.accept(
+        TrainingProgressBatch.model_validate(progress_payload), store.authenticate(publisher[0])
+    )
+    assert worker.process_once()
+    with database.connect() as c:
+        assert (
+            c.scalar(
+                select(func.count())
+                .select_from(PredictionRecord)
+                .where(PredictionRecord.status == "predicted")
+            )
+            == 20
+        )
+
+
+def test_step_wait_expires_and_other_runs_continue(database, publisher, batch_payload, model):
+    seed(database, publisher, batch_payload, missing_steps=True)
+    seed(database, publisher, batch_payload, run_id="other-run")
+    with database.begin() as c:
+        c.execute(
+            update(Run)
+            .where(Run.run_id == "example-run")
+            .values(training_sources=[dict(rank=0, node_id="g8", training_session_id="missing")])
+        )
+    worker = InferenceWorker(database, model, queue=WorkQueue(database, settle_seconds=0))
+    assert worker.process_once()  # defer missing steps
+    assert worker.process_once()  # another run is not blocked
+    with database.begin() as c:
+        c.execute(
+            update(BatchRecord).values(
+                received_at=func.now() - timedelta(seconds=16),
+                next_attempt_at=func.now() - timedelta(seconds=1),
+            )
+        )
+    assert worker.process_once()
+    with database.connect() as c:
+        assert (
+            c.scalar(
+                select(func.count())
+                .select_from(PredictionRecord)
+                .where(PredictionRecord.status == "unavailable")
+            )
+            == 80
+        )

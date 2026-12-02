@@ -182,6 +182,24 @@ class WorkQueue:
                 .values(inference_token=None, inference_lease_until=None)
             )
 
+    def defer_for_steps(self, claim):
+        with self.engine.begin() as connection:
+            self._own(connection, claim)
+            connection.execute(
+                update(BatchRecord)
+                .where(BatchRecord.id == claim.batch_id)
+                .values(
+                    processing_status="pending",
+                    processing_attempts=claim.attempt - 1,
+                    next_attempt_at=func.now() + timedelta(seconds=1),
+                )
+            )
+            connection.execute(
+                update(Run)
+                .where(Run.id == claim.run_pk)
+                .values(inference_token=None, inference_lease_until=None)
+            )
+
     def fail(self, claim, code="inference_error"):
         with self.engine.begin() as connection:
             self._own(connection, claim)

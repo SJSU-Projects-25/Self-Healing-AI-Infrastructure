@@ -1,6 +1,7 @@
 import secrets
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from datetime import timedelta
 
 import pytest
 from alembic import command
@@ -128,6 +129,9 @@ def test_rollback_does_not_leave_partial_transitions_or_advance_cursor(
 def test_unknown_gap_late_data_and_session_restart_never_invent_recovery(api, database, capture):
     with database.begin() as connection:
         connection.execute(
+            update(PredictionRecord).values(processed_at=func.now() - timedelta(seconds=20))
+        )
+        connection.execute(
             update(PredictionRecord)
             .where(PredictionRecord.sample_id == "sample-12")
             .values(status="unavailable", predicted_state=None)
@@ -245,3 +249,44 @@ def test_stale_is_not_recovery_but_delayed_contiguous_evidence_can_recover(datab
             .all()
         )
         assert events == ["suspected", "confirmed", "stale", "recovered"]
+
+
+@pytest.mark.parametrize("resume", [True, False])
+def test_freshly_processed_suspicion_survives_batch_boundary_but_expires_on_silence(
+    database, capture, resume
+):
+    from sqlalchemy import delete, insert
+
+    with database.begin() as c:
+        later = [
+            dict(row)
+            for row in c.execute(
+                select(PredictionRecord.__table__)
+                .where(PredictionRecord.measured_at >= 105)
+                .order_by(PredictionRecord.measured_at)
+            ).mappings()
+        ]
+        c.execute(delete(PredictionRecord).where(PredictionRecord.measured_at >= 105))
+    drain(database)
+    with database.connect() as c:
+        incident = c.execute(select(IncidentRecord.__table__)).mappings().one()
+        assert incident["status"] == "suspected" and incident["confirmed_at"] is None
+    if resume:
+        with database.begin() as c:
+            c.execute(
+                insert(PredictionRecord),
+                [{k: v for k, v in row.items() if k != "ingest_order"} for row in later],
+            )
+        drain(database)
+        with database.connect() as c:
+            result = c.execute(select(IncidentRecord.__table__)).mappings().one()
+            assert result["id"] == incident["id"] and result["status"] == "recovered"
+            assert result["confirmed_at"] == 105.5
+    else:
+        with database.begin() as c:
+            c.execute(
+                update(PredictionRecord).values(processed_at=func.now() - timedelta(seconds=11))
+            )
+        drain(database)
+        with database.connect() as c:
+            assert c.scalar(select(IncidentRecord.status)) == "dismissed"

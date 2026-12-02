@@ -174,3 +174,39 @@ def test_progress_segments_preserve_event_ids_and_retire_durable_records(
     assert not list(target.root.glob("*.jsonl"))
     assert first.connection.execute("SELECT count(*) FROM cursors").fetchone()[0] == 0
     first.close()
+
+
+def test_live_segment_syncs_once_per_second_before_sealing(tmp_path, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(recording.time, "monotonic", lambda: clock[0])
+    target = SegmentedRecording(tmp_path / "steps_session.jsonl")
+    synced = []
+    original = recording.os.fsync
+
+    def sync(fd):
+        synced.append(fd)
+        original(fd)
+
+    monkeypatch.setattr(recording.os, "fsync", sync)
+    target.write("first\n")
+    descriptor = target.handle.fileno()
+    assert synced.count(descriptor) == 1
+    clock[0] += 0.1
+    target.write("second\n")
+    assert synced.count(descriptor) == 1
+    clock[0] += 1
+    target.write("third\n")
+    assert synced.count(descriptor) == 2
+    assert not list(target.root.glob("*.sealed"))
+    target.close()
+
+
+def test_live_sync_failure_stops_the_writer(tmp_path, monkeypatch):
+    target = SegmentedRecording(tmp_path / "steps_session.jsonl")
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            recording.os, "fsync", lambda fd: (_ for _ in ()).throw(OSError("sync failed"))
+        )
+        with pytest.raises(OSError, match="sync failed"):
+            target.write("event\n")
+    target.close()

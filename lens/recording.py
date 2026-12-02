@@ -65,6 +65,7 @@ class SegmentedRecording:
         self.sequence = self.records = self.total_bytes = 0
         self.size = 0
         self.next_space_check = 0.0
+        self.next_sync = 0.0
         self.closed = False
         self.error = None
         self.report()
@@ -140,6 +141,10 @@ class SegmentedRecording:
             self.size, self.opened_at = len(self.header.encode()), now
         self.handle.write(text)
         self.handle.flush()
+        if now >= self.next_sync:
+            # Shared-filesystem clients may not see merely buffered writes for tens of seconds.
+            os.fsync(self.handle.fileno())
+            self.next_sync = now + 1
         self.size += encoded
         self.total_bytes += encoded
         self.records += 1

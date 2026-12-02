@@ -160,3 +160,54 @@ def test_conflicting_completed_output_is_not_silently_reused(tmp_path):
     with pytest.raises(ValueError, match="conflicting output"):
         batcher.reconcile()
     batcher.close()
+
+
+def test_single_gpu_read_failure_drains_as_explicit_missing_measurement(tmp_path):
+    source = tmp_path / "telemetry_g8.csv"
+    write_csv(source, [[100.5, "g8", "42", 0, 90, 1024], [101.0, "g8", "42", -1, "", ""]])
+    first = producer(tmp_path)
+    assert first.read_file(source, final=True) == 2
+    first.produce(now=110, final=True)
+    saved = [s for b in batches(tmp_path) for s in b.samples]
+    assert [s.gpu_index for s in saved] == [0, 0]
+    assert saved[-1].gpu_util_pct is saved[-1].gpu_mem_used_mb is None
+    assert saved[-1].quality["gpu_util_pct"] == "read_error"
+    assert saved[-1].quality["gpu_mem_used_mb"] == "read_error"
+    first.close()
+    second = producer(tmp_path)
+    assert second.read_file(source, final=True) == 0
+    second.close()
+
+
+def test_unknown_gpu_is_not_assigned_to_an_ambiguous_or_unexpected_source(tmp_path):
+    source = tmp_path / "telemetry_g8.csv"
+    write_csv(source, [[100.5, "g8", "42", -1, "", ""]])
+    first = producer(
+        tmp_path, sources=[{"node_id": "g8", "gpu_index": 0}, {"node_id": "g8", "gpu_index": 1}]
+    )
+    with pytest.raises(ValueError, match="unexpected node/GPU"):
+        first.read_file(source, final=True)
+    first.close()
+
+
+def test_unknown_gpu_row_cannot_sneak_measurements_into_a_known_slot():
+    row = dict(zip(FIELDS, ["100.5", "g8", "42", "-1", "90", "1024"], strict=True))
+    with pytest.raises(ValueError, match="must not contain"):
+        convert_row(row, session="collector", sequence=0, job_id="42", expected_gpu_index=0)
+
+
+def test_read_failure_has_no_fabricated_v2_device_context():
+    from lens.contracts.telemetry import TelemetrySampleV2
+
+    row = dict(zip(FIELDS, ["100.5", "g8", "42", "-1", "", ""], strict=True))
+    sample = convert_row(
+        row,
+        session="collector",
+        sequence=0,
+        job_id="42",
+        expected_gpu_index=0,
+        include_context=True,
+    )
+    validated = TelemetrySampleV2.model_validate(sample)
+    assert validated.gpu_index == 0 and validated.gpu_context is None
+    assert validated.gpu_util_pct is validated.gpu_mem_used_mb is None

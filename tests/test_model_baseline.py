@@ -11,11 +11,13 @@ import sklearn
 from model.health_monitor import classify_rows, load_health_model
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST = ROOT / "model/baseline-manifest.json"
+MANIFEST = ROOT / "model/serving-manifest.json"
 
 
 @pytest.mark.model
-def test_model_bundle_matches_the_recorded_baseline():
+def test_active_model_bundle_matches_its_versioned_serving_manifest():
+    # The original manifest remains a historical reference to cd7501b. The active
+    # retrained artifact has its own verified version; do not rewrite old hashes.
     manifest = json.loads(MANIFEST.read_text())
     for name, expected in manifest["sha256"].items():
         assert hashlib.sha256((ROOT / name).read_bytes()).hexdigest() == expected, name

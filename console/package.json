@@ -1,0 +1,29 @@
+{
+  "name": "lens-console",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev --hostname 127.0.0.1 --port 3000",
+    "build": "next build",
+    "start": "next start --hostname 127.0.0.1 --port 3000",
+    "typecheck": "tsc --noEmit",
+    "format": "prettier --write app lib next.config.ts tsconfig.json package.json playwright.config.ts tests",
+    "format:check": "prettier --check app lib next.config.ts tsconfig.json package.json playwright.config.ts tests",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "lucide-react": "1.84.0",
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "recharts": "3.11.3"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "24.19.4",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "prettier": "3.10.1",
+    "typescript": "5.9.3"
+  }
+}

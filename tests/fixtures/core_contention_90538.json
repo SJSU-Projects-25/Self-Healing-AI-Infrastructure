@@ -1,0 +1,12 @@
+{
+  "source": "data/Label2/label2_extensive_90538/telemetry_g2.hpc.coe_90538.csv",
+  "source_sha256": "be7ad3e9f04c40107be26d00c3eaf2e9d139d44d56c117b36640d4e5c164c1b9",
+  "source_rows_zero_based": "200:440",
+  "node_id": "g2.hpc.coe",
+  "job_id": "90538",
+  "known_gpu_index": 0,
+  "fixture_sha256": "a51d95dc6376f3a40f444ecf1ddd02616cdb9e07a08d9597c7934edeff6e01dd",
+  "provenance": "Measurements and historical step proxy from the existing recorded health-v1 replay. Original timestamps and values retained; no expected class or prediction is supplied to the worker. Contains recorded contention followed by recovery; not independent model qualification.",
+  "step_source": "data/Label2/label2_extensive_90538/step_time_90538.csv",
+  "step_source_sha256": "fa5b8ba31be4d10ab36db819bf48f48904a3529f1eef5ee8d0b0feb644c20159"
+}

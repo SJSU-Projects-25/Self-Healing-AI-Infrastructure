@@ -13,6 +13,7 @@ def project_samples(connection: Connection, batch: TelemetryBatch, run, batch_id
     incoming = {}
     for sample in batch.samples:
         values = sample.model_dump(mode="json")
+        values.setdefault("gpu_context", None)
         values["measured_at"] = values.pop("timestamp")
         incoming[sample.sample_id] = {**values, "run_pk": run["id"], "first_batch_id": batch_id}
     inserted = connection.execute(

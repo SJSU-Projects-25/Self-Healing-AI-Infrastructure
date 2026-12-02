@@ -1,0 +1,246 @@
+{
+  "$defs": {
+    "CompletedStep": {
+      "additionalProperties": false,
+      "properties": {
+        "rank": {
+          "maximum": 255,
+          "minimum": 0,
+          "title": "Rank",
+          "type": "integer"
+        },
+        "node_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[\\w.:-]+$",
+          "title": "Node Id",
+          "type": "string"
+        },
+        "event_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[\\w.:-]+$",
+          "title": "Event Id",
+          "type": "string"
+        },
+        "step_sequence": {
+          "maximum": 9223372036854775807,
+          "minimum": 1,
+          "title": "Step Sequence",
+          "type": "integer"
+        },
+        "cuda_device_index": {
+          "maximum": 255,
+          "minimum": 0,
+          "title": "Cuda Device Index",
+          "type": "integer"
+        },
+        "started_at": {
+          "minimum": 0,
+          "title": "Started At",
+          "type": "number"
+        },
+        "completed_at": {
+          "minimum": 0,
+          "title": "Completed At",
+          "type": "number"
+        },
+        "duration_ms": {
+          "exclusiveMinimum": 0,
+          "maximum": 86400000,
+          "title": "Duration Ms",
+          "type": "number"
+        },
+        "items_processed": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "title": "Items Processed",
+          "type": "integer"
+        },
+        "timing_method": {
+          "enum": [
+            "cuda-synchronized-wall-v1",
+            "cpu-wall-v1"
+          ],
+          "title": "Timing Method",
+          "type": "string"
+        },
+        "quality": {
+          "enum": [
+            "valid",
+            "warmup",
+            "clock_adjusted"
+          ],
+          "title": "Quality",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rank",
+        "node_id",
+        "event_id",
+        "step_sequence",
+        "cuda_device_index",
+        "started_at",
+        "completed_at",
+        "duration_ms",
+        "items_processed",
+        "timing_method",
+        "quality"
+      ],
+      "title": "CompletedStep",
+      "type": "object"
+    },
+    "RankSource": {
+      "additionalProperties": false,
+      "properties": {
+        "rank": {
+          "maximum": 255,
+          "minimum": 0,
+          "title": "Rank",
+          "type": "integer"
+        },
+        "node_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[\\w.:-]+$",
+          "title": "Node Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rank",
+        "node_id"
+      ],
+      "title": "RankSource",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "cluster_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[\\w.:-]+$",
+      "title": "Cluster Id",
+      "type": "string"
+    },
+    "run_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[\\w.:-]+$",
+      "title": "Run Id",
+      "type": "string"
+    },
+    "producer_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[\\w.:-]+$",
+      "title": "Producer Id",
+      "type": "string"
+    },
+    "producer_session_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[\\w.:-]+$",
+      "title": "Producer Session Id",
+      "type": "string"
+    },
+    "batch_sequence": {
+      "maximum": 9223372036854775807,
+      "minimum": 1,
+      "title": "Batch Sequence",
+      "type": "integer"
+    },
+    "schema_version": {
+      "const": "training-progress-v1",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "mode": {
+      "enum": [
+        "live",
+        "replay"
+      ],
+      "title": "Mode",
+      "type": "string"
+    },
+    "job_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[\\w.:-]+$",
+      "title": "Job Id",
+      "type": "string"
+    },
+    "training_session_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[\\w.:-]+$",
+      "title": "Training Session Id",
+      "type": "string"
+    },
+    "window_start": {
+      "minimum": 0,
+      "title": "Window Start",
+      "type": "number"
+    },
+    "window_end": {
+      "minimum": 0,
+      "title": "Window End",
+      "type": "number"
+    },
+    "created_at": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Created At"
+    },
+    "final": {
+      "title": "Final",
+      "type": "boolean"
+    },
+    "expected_ranks": {
+      "items": {
+        "$ref": "#/$defs/RankSource"
+      },
+      "maxItems": 256,
+      "minItems": 1,
+      "title": "Expected Ranks",
+      "type": "array"
+    },
+    "events": {
+      "items": {
+        "$ref": "#/$defs/CompletedStep"
+      },
+      "maxItems": 1000,
+      "minItems": 1,
+      "title": "Events",
+      "type": "array"
+    }
+  },
+  "required": [
+    "cluster_id",
+    "run_id",
+    "producer_id",
+    "producer_session_id",
+    "batch_sequence",
+    "schema_version",
+    "mode",
+    "job_id",
+    "training_session_id",
+    "window_start",
+    "window_end",
+    "created_at",
+    "final",
+    "expected_ranks",
+    "events"
+  ],
+  "title": "TrainingProgressBatch",
+  "type": "object"
+}

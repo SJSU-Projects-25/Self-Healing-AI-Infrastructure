@@ -36,6 +36,8 @@ The server defaults to `LENS_API_URL=http://127.0.0.1:8000` and `LENS_READER_TOK
 
 ## Upgrade an existing local stack
 
+The current head is `0006_incident_lifecycle`, which adds durable incidents, ordered audit history and operator credentials after the inference, device-context and completed-step migrations. Stop both inference and incident workers during migration; see the [incident setup and rollback notes](ingestion.md#durable-incidents-and-local-acknowledgement). Follow the same backup/build/migrate/restart sequence below before enabling updated services. The [contract guide](contracts.md) describes data compatibility; [inference setup](ingestion.md#asynchronous-saved-model-inference) covers worker startup and rollback. Device context, completed steps and saved-model results appear in the React console; Streamlit continues using its v1-compatible poller measurement projection.
+
 Migration `0002_telemetry_queries` creates the indexed sample projection and backfills all existing batch payloads. It also caches per-run/source counts and measurement timestamps. Stop ingestion for the migration: an older API version cannot maintain the new projection. Keep the existing secrets and volume.
 
 ```bash

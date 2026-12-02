@@ -42,6 +42,84 @@ services:
       retries: 10
     restart: unless-stopped
 
+  console:
+    profiles: ["console"]
+    image: lens-console:local
+    build:
+      context: .
+      dockerfile: containers/Dockerfile.console
+    user: "${LOCAL_UID:?Set LOCAL_UID to your user ID}:${LOCAL_GID:?Set LOCAL_GID to your group ID}"
+    environment:
+      LENS_API_URL: http://api:8000
+      LENS_READER_TOKEN_FILE: /run/secrets/reader_token
+    secrets:
+      - reader_token
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${LENS_CONSOLE_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    restart: unless-stopped
+
+  worker:
+    profiles: ["worker"]
+    image: lens-worker:local
+    build:
+      context: .
+      dockerfile: containers/Dockerfile.worker
+    user: "${LOCAL_UID:?Set LOCAL_UID to your user ID}:${LOCAL_GID:?Set LOCAL_GID to your group ID}"
+    environment:
+      LENS_DATABASE_URL_FILE: /run/secrets/database_url
+    secrets:
+      - database_url
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    init: true
+    restart: unless-stopped
+    mem_limit: 768m
+    cpus: 1.0
+
+  incidents:
+    profiles: ["worker"]
+    image: lens-api:local
+    build:
+      context: .
+      dockerfile: containers/Dockerfile.api
+    user: "${LOCAL_UID:?Set LOCAL_UID to your user ID}:${LOCAL_GID:?Set LOCAL_GID to your group ID}"
+    environment:
+      LENS_DATABASE_URL_FILE: /run/secrets/database_url
+    secrets: [database_url]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    command: ["python", "-m", "lens.incident_worker"]
+    init: true
+    restart: unless-stopped
+    mem_limit: 192m
+    cpus: 0.5
+
+  retention:
+    profiles: ["worker"]
+    image: lens-api:local
+    user: "${LOCAL_UID:?Set LOCAL_UID to your user ID}:${LOCAL_GID:?Set LOCAL_GID to your group ID}"
+    environment:
+      LENS_DATABASE_URL_FILE: /run/secrets/database_url
+    secrets: [database_url]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    command: ["python", "-m", "lens.retention_worker"]
+    init: true
+    restart: unless-stopped
+    mem_limit: 192m
+    cpus: 0.5
+
   migrate:
     image: lens-api:local
     build:

@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from lens.contracts.progress import TrainingSource
 from lens.contracts.telemetry import Source, TelemetrySample, WireModel
 
 DataStatus = Literal["fresh", "stale", "missing", "replay", "clock_skew"]
@@ -16,6 +17,11 @@ class SourceProgress(Source):
 
 
 class RunInfo(WireModel):
+    collection_state: Literal["unknown", "collecting", "stopped", "failed"] = "unknown"
+    collection_ended_at: float | None = None
+    compacted_before: float | None = None
+    progress_count: int = 0
+    training_sources: list[TrainingSource] = Field(default_factory=list)
     cluster_id: str
     run_id: str
     job_id: str

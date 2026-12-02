@@ -1,6 +1,8 @@
 # Local development
 
-The implementation provides a locked Python environment, the `telemetry-v1` contract, a legacy batch converter, model regression checks, PostgreSQL migrations, authenticated ingestion/query APIs, and a Streamlit monitoring workspace. Publishing and asynchronous inference are subsequent backlog items. See [local ingestion](ingestion.md) and [monitoring setup](monitoring.md) for the runnable stack.
+Read [the current project handoff](project-info.md) before continuing work. Update it after every feature, including actual checks, limitations and next steps; root `AGENTS.md` makes this part of the repository workflow.
+
+The implementation provides a locked Python environment, the `telemetry-v1`/`telemetry-v2` contracts, a legacy batch converter, model regression checks, PostgreSQL migrations, authenticated ingestion/query APIs, and a Streamlit monitoring workspace. Model-independent batching and publishing support a [finite HPC-to-laptop demo](hpc-demo.md); the optional [saved-model worker](ingestion.md#asynchronous-saved-model-inference) now processes the durable inbox and exposes experimental classifications in the React console. Durable experimental incidents, model context and operator acknowledgement are implemented; external notification channels remain subsequent work. See [local ingestion](ingestion.md) and [monitoring setup](monitoring.md) for the runnable stack. The retrained artifact is pinned by `model/serving-manifest.json`; the original frozen manifest remains unchanged as a historical reference, and its golden fixture expectations are retained.
 
 ## Environment
 
@@ -64,6 +66,10 @@ uv run --locked lens-replay \
 The GPU flag is an explicit assumption for old files that omit the index; verify that the source experiment used one GPU per node. Use a separate output directory per run. The converter preserves source files, atomically publishes completed outputs, accepts identical repeated conversions, and refuses conflicting outputs. It marks every converted batch as replay and reports JSON counts. It performs no HTTP requests, database writes, or operational predictions.
 
 For the old full replay command, the project must be importable. The checked-in baseline script sets the necessary source path; it is the preferred regression command. See [the wire contract](contracts.md) for historical-data limitations.
+
+## Investigation console
+
+The independent Next.js frontend uses the existing API and database. See [console setup and verification](console.md) for native and container commands, browser acceptance tests and calculation semantics. [Product direction](product-direction.md) records the research and instrumentation priorities. Streamlit remains available for recorded-data exploration.
 
 ## Review and commits
 

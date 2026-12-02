@@ -1,0 +1,10 @@
+# Optional local acknowledgement capability. Provision this distinct token first.
+services:
+  console:
+    environment:
+      LENS_OPERATOR_TOKEN_FILE: /run/secrets/operator_token
+    secrets:
+      - operator_token
+secrets:
+  operator_token:
+    file: ./secrets/operator_token

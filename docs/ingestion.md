@@ -1,6 +1,6 @@
 # Local PostgreSQL ingestion
 
-The API accepts authenticated `telemetry-v1` batches and stores the complete payload, semantic hash, original receipt time, publisher identity, and pending-processing state in PostgreSQL. It also indexes distinct samples in the same transaction for [bounded queries and Streamlit monitoring](monitoring.md). It performs no model inference or notifications. Upgrading an existing stack requires stopping ingestion during the sample backfill; follow the migration instructions in that guide first.
+The API accepts authenticated `telemetry-v1` and `telemetry-v2` batches and stores the complete payload, semantic hash, original receipt time, publisher identity, and pending-processing state in PostgreSQL. It also indexes distinct samples in the same transaction for [bounded queries and Streamlit monitoring](monitoring.md). It performs no model inference or notifications. Upgrading an existing stack requires stopping ingestion during the sample backfill; follow the migration instructions in that guide first.
 
 ## Start the local stack
 
@@ -133,3 +133,66 @@ docker compose -p lens-local-ingestion down
 ```
 
 The named application volume remains for the next startup. Do not remove it or the secret files as routine container cleanup. Cloud deployment, HTTPS, off-host backups, publisher retrying, and public exposure are separate implementation/review steps.
+
+## Asynchronous saved-model inference
+
+The optional `worker` profile consumes the existing PostgreSQL batch inbox outside HTTP requests. The API still acknowledges only committed ingestion; expensive feature/model work happens separately. This is a durable database work queue, not a separate broker shielding PostgreSQL from ingestion writes. Request limits, storage retention and sustained-load measurement remain necessary.
+
+For an existing local stack, retain its secrets and volume, take a private backup, build the new images, apply migration `0005_inference_worker`, then start the services:
+
+```bash
+export LOCAL_UID="$(id -u)" LOCAL_GID="$(id -g)"
+umask 077
+docker compose -p lens-local-ingestion exec -T postgres \
+  pg_dump -U lens -d lens > /private/tmp/lens-before-inference.sql
+docker compose -p lens-local-ingestion build api worker console
+docker compose -p lens-local-ingestion run --rm --no-deps migrate
+docker compose -p lens-local-ingestion --profile worker --profile console \
+  up -d --no-deps --wait api worker console
+docker compose -p lens-local-ingestion logs --tail 30 worker
+```
+
+The worker runs without root, publishes no port, uses the database secret at runtime, caps the container at one CPU/768 MiB, and restricts model/library threads. These are configured limits, not a measured throughput guarantee. It loads the trusted model once per process. For native development with the existing private database configuration: `uv run --locked --extra api --extra inference python -m lens.worker`. `--once` drains currently eligible work and exits; fresh batches have a three-second settling grace, and delayed retries may require another invocation.
+
+Workers lease a whole run for 60 seconds and claim its oldest unfinished batch. Each source group renews the lease. Another worker can process a different run, but cannot commit results using an expired/replaced token. Predictions and completion commit in one transaction; `(run, sample, model version)` deduplicates repeated samples. Errors retry with a bounded delay and a three-attempt computation budget, then remain visible as failed work. Logs omit raw payloads and database exception parameters. Training-progress envelopes are dispatched as already-indexed context, not passed to the telemetry classifier.
+
+The new serving manifest pins the current retrained artifact, feature schema, threshold, legacy feature code and runtime separately from the unchanged historical baseline. It verifies 53 feature names and three classes, and the compatibility test reproduces 120 healthy/40 contention fixture predictions. The active integrity gate now checks this verified serving version rather than expecting the retrained file to match the historical revision's hash. The historical manifest and golden fixture expectations remain unchanged. The bundle is **experimental**: runtime/fixture compatibility is not independent validation of live step adaptation or alert reliability.
+
+The worker requires valid GPU/IB measurements, actual polling interval, one GPU per node, and 30 seconds of contiguous eligible history. Gaps, changed source sequences and missing critical inputs restart warmup instead of being imputed into a healthy state. With exactly one declared training rank on that node, it can join only a completed eligible step at or before the sample, within 1.5 seconds. CUDA-local indices are not used as physical device mappings. Legacy unknown-alignment step values are permitted only as explicitly labeled replay proxies. Both adaptations remain experimental. Historical samples arriving behind a processed stream checkpoint receive `late_data` with no class; automatic historical recomputation and model-version reprocessing are separate work.
+
+`GET /api/v1/runs/{run_id}/predictions` uses the existing cluster-scoped reader permission. It accepts bounded `start`/`end`, node/GPU filters, `model_version`, `limit` (1–2,000), and a query-bound cursor. It returns model provenance, actual class probabilities, eligibility reasons, whole-window counts and run-wide queue status. Descending measurement-time pagination fixes a prediction-ingestion snapshot; new writes do not enter an existing page sequence. The console shows the newest 20 results and refreshes while work remains; explicit telemetry refresh also refreshes ML results. Current evidence export retains its existing telemetry/training snapshot; predictions can be read separately through this endpoint.
+
+Stop the worker before downgrading schema. Downgrading revision 0005 removes derived predictions/model registration and requeues worker-owned batches. After re-upgrading and restarting the worker, raw batches regenerate those results; original measurement/batch identities and hashes remain unchanged. Never use schema downgrade as a routine reprocessing command. Alerts, incident confirmation/recovery, demo controls, continuous cluster-wide deployment and bounded local retention are not implemented by this inference slice.
+
+### Window-scoped health evidence
+
+The protected `GET /api/v1/runs/{run_id}/health` endpoint projects saved predictions into bounded source timelines and sustained detections. It accepts `start`, `end`, optional `node_id` and `gpu_index`, selects the current registered model, and returns its version and prediction snapshot. It does not change predictions or insert incidents. Five seconds of contiguous abnormal outputs qualifies a detection; five subsequent contiguous healthy seconds establishes observed recovery. Missing outputs, time gaps and collector session boundaries interrupt evidence. UI policy `sustained-v1` is experimental and notifications remain disabled. See [the console behavior and limitations](console.md) before treating counts as incidents or live alerts.
+
+## Durable incidents and local acknowledgement
+
+Migration **`0006_incident_lifecycle`** adds incident cursors, per-source stream state, stable incident records and ordered audit events. The separate `incidents` service runs `python -m lens.incident_worker` using the API image (no model load), with a 192MiB/0.5CPU configured container limit. The `worker` profile enables both inference and incident processing; when specifying service names, include `incidents` explicitly. New and already-stored predictions are consumed in bounded 500-record transactions. A locked run/model/policy cursor, stream updates, incident changes and events commit together. Rolled-back work is retried; committed checkpoints and deterministic identities prevent duplicate confirmations after restart. Discovery/backfill runs automatically; prediction records are not rewritten.
+
+Policy `incident-v1` is experimental. The first abnormal output creates a suspicion. Five seconds and at least three contiguous same-state abnormal outputs confirm it; at least five contiguous healthy seconds confirm recovery. Short healthy interruptions of a confirmed fault stay within its incident. Gaps over 1.5s, unknown outputs and collector changes interrupt evidence; they cannot recover a fault. Silence marks confirmed evidence stale after ten seconds, and dismisses unconfirmed suspicion. Delayed but measurement-contiguous evidence can subsequently recover a stale incident; a measurement gap starts independent evidence. Late/out-of-order predictions never rewrite prior lifecycle transitions. Stale sweeping waits until the run/model cursor has no committed prediction backlog. Five/ten-minute model context at confirmation and recovery is stored with its input snapshot, counts and observed span; partial history and unknown inputs remain explicit.
+
+Read endpoints use the existing reader credential:
+
+- `GET /api/v1/runs/{run_id}/incidents?start=...&end=...` accepts node/GPU filters and `limit` 1–100 (default 50), returns counts, truncation and pending prediction count. A ≤24-hour window applies to recovered/dismissed incidents; unresolved suspected/confirmed/stale incidents remain visible even when their last evidence predates the window. A future incident whose first observation follows the window is excluded.
+- `GET /api/v1/runs/{run_id}/incidents/{id}` returns persisted evidence plus the latest 100 ordered audit events and exact total/truncation metadata.
+- `POST /api/v1/runs/{run_id}/incidents/{id}/acknowledge` requires a separate **operate** credential. Acknowledgement is idempotent, records the credential ID/time and one audit event, and does not change health status. Operator tokens cannot ingest or read; publisher/reader tokens cannot acknowledge.
+
+Provision the optional local operator capability after migration, keeping existing secrets:
+
+```bash
+export LOCAL_UID="$(id -u)" LOCAL_GID="$(id -g)"
+docker compose -p lens-local-ingestion run --rm --no-deps \
+  --volume "$PWD/secrets:/output" api lens-admin create-operator \
+  --name "local incident review" --cluster-id sjsu --token-file /output/operator_token
+docker compose -p lens-local-ingestion --profile worker --profile console \
+  -f compose.yaml -f compose.operator.yaml up --build -d --wait api worker incidents console
+```
+
+Skip credential creation when it already exists. Without the optional override, incident reads work and acknowledgement is disabled in the UI. The override mounts the operator token only in the console server; neither token reaches the browser. The BFF permits only the fixed acknowledgement route and requires the same local origin, rejecting cross-origin requests and arbitrary writes. This is a local service credential, not individual end-user authentication. The database persists the credential ID responsible for review. Use the same cluster ID as the reader and uploaded runs. Compose/operator files do not expose another network port.
+
+For an existing stack, take a private `pg_dump`, stop API, inference and incident workers, build the updated images, explicitly run migration, then restart the selected services; include `compose.demo.yaml` if retaining the tunnel. Downgrading 0006 deletes derived incidents/audit history/checkpoints while preserving raw batches, steps and predictions. Operator credentials are revoked before their role is normalized for older software. Re-upgrading and processing rebuilds incidents but **cannot restore acknowledgements or original audit history**; restore the backup to preserve those. Never downgrade an application database as routine cleanup.
+
+The durable incident/event tables are the in-app alert inbox. They do not send email, Slack, webhooks or OS notifications, and do not trigger remediation. Run mode keeps replay and live evidence separate; the frontend labels old captures historical. No change to the model artifact or its experimental qualification is implied. Incident history/state retention, alert-performance validation, end-user identity and controlled demo mode remain follow-up work.

@@ -2,9 +2,21 @@
 
 CMPE 295A/B Master's Project — San Jose State University
 
+Start here: [current project information and handoff](docs/project-info.md). It records the implemented system, setup on another machine, verification, limitations and next work, and must be updated after every feature.
+
 Implementation planning: [system design](docs/implementation-plan.md) and [implementation backlog](docs/implementation-backlog.md). The first release covers monitoring and alerting, with external inference and containerized application services; automatic remediation is deferred. Implementation began on November 30, 2026.
 
 Implementation includes the locked development environment, telemetry contract, legacy replay adapter, authenticated PostgreSQL ingestion/query APIs, and a Streamlit monitoring workspace. See [local development](docs/development.md), [local API setup](docs/ingestion.md), [monitoring setup](docs/monitoring.md), and [the ingestion contract](docs/contracts.md) for setup, checks, and current capabilities.
+
+The optional [inference worker](docs/ingestion.md#asynchronous-saved-model-inference) now processes the durable batch inbox using the saved three-class model, stores versioned probabilities and eligibility reasons, and exposes them in the React console. The console also shows per-source health timelines, sustained detection/recovery evidence and aligned chart bands. The serving bundle and live input adaptation are experimental; durable incident history, saved model context and operator-only acknowledgement are available. External notifications and Label 2 demo controls follow separately.
+
+For the temporary GPU-cluster-to-laptop path without AWS, see the [HPC HTTPS demo](docs/hpc-demo.md).
+
+The [React investigation console](docs/console.md) adds aligned node comparisons, interval inspection, normalized network rates, evidence and instrumentation coverage over the same API. See the [product direction](docs/product-direction.md) for the platform-engineer/operator workflows, Aria Networks research, and remaining instrumentation and commercial release requirements.
+
+`telemetry-v2` preserves observed GPU UUID/model and memory capacity alongside samples, with v1 uploads still supported. The console displays device context and matched memory percentages when recorded; historical unknowns remain explicit.
+
+Opt-in per-rank recording now supplies distinct completed steps through `training-progress-v1`. The console aligns step durations and measured-step processing rates with GPU/port activity, excluding warmup and clock-discontinuity events from steady statistics. See the [demo runbook](docs/hpc-demo.md#completed-step-recording) for setup and the verified real HPC capture.
  
 > **Team:** Ashish Bhusal · Madhunica Balasubramanian · Nishan Paudel · Saim Sheikh
 > 

@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime
 from html import escape
+from math import floor
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -162,10 +163,13 @@ def _run_picker(client):
     )
     selected_end = None
     if anchor == "Choose end time":
-        initial = datetime.fromtimestamp(run.last_measurement_at or page.server_time, UTC)
+        # Include the final sample in the API's half-open window, retaining seconds.
+        initial = datetime.fromtimestamp(
+            floor(run.last_measurement_at or page.server_time) + 1, UTC
+        )
         date, clock = st.columns(2)
         day = date.date_input("End date (UTC)", value=initial.date())
-        value = clock.time_input("End time (UTC)", value=initial.time(), step=60)
+        value = clock.time_input("End time (UTC)", value=initial.time(), step=1)
         selected_end = datetime.combine(day, value, UTC).timestamp()
 
     @st.fragment(run_every=5 if auto else None)

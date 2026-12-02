@@ -38,7 +38,7 @@ Both models classify `clean` versus `label2_contention`; they are not yet
 production detectors. Add independent marker-complete jobs before making
 generalization claims.
 
-## Three-class health experiment
+## Three-class health experiment (historical snapshot)
 
 `train_health.py` trains a separate random-forest classifier with:
 
@@ -73,6 +73,14 @@ model and loaded by `health_monitor.py`.
 These are offline, leave-one-run-out results. The AllReduce-pause class has
 2,950 rows from thirty-two experiments, and five Label 2 runs remain excluded
 because their stress markers are missing.
+
+## Active serving bundle
+
+The evaluation figures above describe an earlier training snapshot. Saim's later retrained artifact and its reported evaluation are recorded in `health_metrics.json`; its current AllReduce threshold is approximately `0.3984073294`, rather than the older `0.4724`. This implementation has not independently rerun that training evaluation.
+
+`serving-manifest.json` pins the current artifact, metrics, 53-feature schema, legacy feature code, class mapping and runtime. The server worker verifies the bundle before loading it, checks the exact feature names and threshold, and runs the existing golden compatibility test without changing its expected predictions. `baseline-manifest.json` remains the unchanged reference to the earlier revision; active integrity checks use the serving version rather than expecting the new artifact to match an older checksum.
+
+Serving is explicitly experimental. The worker isolates each run/node/GPU/collector stream, requires contiguous valid history, and records missing/unsupported/warmup cases without a class. Backward-aligned live completed steps and historical replay proxies are labeled separately. Runtime compatibility does not establish generalization, calibrated probabilities or readiness for production alerts. See [worker setup and limits](../docs/ingestion.md#asynchronous-saved-model-inference).
 
 ## Conservative event inference
 

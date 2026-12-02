@@ -82,9 +82,18 @@ def test_wrong_content_type_and_compression_are_rejected(client, batch_payload):
 def test_openapi_includes_contract_and_bearer_auth(client):
     spec = client.get("/openapi.json").json()
     endpoint = spec["paths"]["/api/v1/batches"]["post"]
-    assert endpoint["requestBody"]["content"]["application/json"]["schema"]["$ref"].endswith(
-        "/TelemetryBatch"
-    )
+    schema = endpoint["requestBody"]["content"]["application/json"]["schema"]
+    assert schema["discriminator"]["propertyName"] == "schema_version"
+    assert set(schema["discriminator"]["mapping"]) == {
+        "telemetry-v1",
+        "telemetry-v2",
+        "training-progress-v1",
+    }
+    assert {item["$ref"].rsplit("/", 1)[-1] for item in schema["oneOf"]} == {
+        "TelemetryBatch",
+        "TelemetryBatchV2",
+        "TrainingProgressBatch",
+    }
     assert endpoint["security"] == [{"HTTPBearer": []}]
 
 

@@ -28,6 +28,8 @@ api = [
 [project.scripts]
 lens-replay = "lens.replay:main"
 lens-admin = "lens.admin:main"
+lens-batch = "lens.collection:main"
+lens-publish = "lens.publisher:main"
 
 [dependency-groups]
 dev = [

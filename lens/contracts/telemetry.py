@@ -7,7 +7,7 @@ import json
 import math
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
 
 MAX_BODY_BYTES = 1_048_576
 MAX_SAMPLES = 2_000
@@ -203,6 +203,133 @@ class TelemetryBatch(BatchIdentity):
         return hashlib.sha256(self.canonical_bytes()).hexdigest()
 
 
+DeviceText = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[^\x00-\x1f\x7f]+$")]
+
+
+class GPUContext(WireModel):
+    """Device facts observed beside a sample, not a cluster inventory assertion."""
+
+    uuid: DeviceText | None
+    model: DeviceText | None
+    memory_total_mib: Annotated[float, Field(gt=0)] | None
+    memory_quality: Literal["not_collected", "read_error"] | None
+
+    @model_validator(mode="after")
+    def require_capacity_quality(self) -> Self:
+        if self.memory_total_mib is None and self.memory_quality is None:
+            raise ValueError("Missing memory capacity requires a quality reason")
+        return self
+
+
+class TelemetrySampleV2(TelemetrySample):
+    gpu_context: GPUContext | None
+
+    @model_validator(mode="after")
+    def check_device_context(self) -> Self:
+        if self.gpu_index == -1 and self.gpu_context is not None:
+            raise ValueError("Unknown GPU index cannot carry device context")
+        context = self.gpu_context
+        if (
+            context is not None
+            and context.memory_total_mib is not None
+            and context.memory_quality is None
+            and self.gpu_mem_used_mb is not None
+            and "gpu_mem_used_mb" not in self.quality
+            and self.gpu_mem_used_mb > context.memory_total_mib
+        ):
+            raise ValueError("Reliable used memory cannot exceed device capacity")
+        return self
+
+
+class TelemetryBatchV2(TelemetryBatch):
+    schema_version: Literal["telemetry-v2"]
+    samples: Annotated[list[TelemetrySampleV2], Field(min_length=1, max_length=MAX_SAMPLES)]
+
+
+class RankSource(WireModel):
+    rank: Annotated[int, Field(ge=0, le=255)]
+    node_id: Identifier
+
+
+class CompletedStep(RankSource):
+    event_id: Identifier
+    step_sequence: Annotated[int, Field(ge=1, le=9_223_372_036_854_775_807)]
+    cuda_device_index: Annotated[int, Field(ge=0, le=255)]
+    started_at: Timestamp
+    completed_at: Timestamp
+    duration_ms: Annotated[float, Field(gt=0, le=86_400_000)]
+    items_processed: Annotated[int, Field(ge=1, le=2_147_483_647)]
+    timing_method: Literal["cuda-synchronized-wall-v1", "cpu-wall-v1"]
+    quality: Literal["valid", "warmup", "clock_adjusted"]
+
+    @model_validator(mode="after")
+    def check_clock(self) -> Self:
+        if self.quality != "clock_adjusted" and (
+            self.completed_at < self.started_at
+            or abs((self.completed_at - self.started_at) * 1000 - self.duration_ms) > 100
+        ):
+            raise ValueError("Wall/monotonic timing disagreement requires clock_adjusted quality")
+        return self
+
+
+class TrainingProgressBatch(BatchIdentity):
+    schema_version: Literal["training-progress-v1"]
+    mode: Literal["live", "replay"]
+    job_id: Identifier
+    training_session_id: Identifier
+    window_start: Timestamp
+    window_end: Timestamp
+    created_at: Timestamp | None
+    final: bool
+    expected_ranks: Annotated[list[RankSource], Field(min_length=1, max_length=256)]
+    events: Annotated[list[CompletedStep], Field(min_length=1, max_length=1000)]
+
+    @model_validator(mode="after")
+    def check_progress(self) -> Self:
+        if self.window_end <= self.window_start:
+            raise ValueError("window_end must follow window_start")
+        if self.mode == "live" and self.created_at is None:
+            raise ValueError("Live batches require created_at")
+        ranks = {source.rank: source.node_id for source in self.expected_ranks}
+        if len(ranks) != len(self.expected_ranks) or set(ranks) != set(range(len(ranks))):
+            raise ValueError("Declare each rank from zero to world size minus one exactly once")
+        identities, sequences = set(), set()
+        for event in self.events:
+            if ranks.get(event.rank) != event.node_id:
+                raise ValueError("Step rank/node differs from the declared placement")
+            if not self.window_start <= event.completed_at < self.window_end:
+                raise ValueError("Step completion must fall within the batch window")
+            key = event.rank, event.step_sequence
+            if event.event_id in identities or key in sequences:
+                raise ValueError("Completed steps must have unique identities and rank sequences")
+            identities.add(event.event_id)
+            sequences.add(key)
+        return self
+
+    @property
+    def identity(self) -> BatchIdentity:
+        return BatchIdentity.model_validate(
+            self.model_dump(include=set(BatchIdentity.model_fields))
+        )
+
+    @property
+    def payload_hash(self) -> str:
+        data = self.model_dump(mode="json", exclude={"created_at"})
+        data["events"].sort(key=lambda row: row["event_id"])
+        data["expected_ranks"].sort(key=lambda row: row["rank"])
+        return hashlib.sha256(
+            json.dumps(
+                data, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+            ).encode()
+        ).hexdigest()
+
+
+Batch = Annotated[
+    TelemetryBatch | TelemetryBatchV2 | TrainingProgressBatch, Field(discriminator="schema_version")
+]
+_batch_adapter = TypeAdapter(Batch)
+
+
 class BatchReceipt(BatchIdentity):
     persisted: Literal[True]
     status: Literal["accepted", "duplicate"]
@@ -259,5 +386,5 @@ def parse_json_object(body: bytes) -> dict[str, object]:
     return data
 
 
-def parse_batch(body: bytes) -> TelemetryBatch:
-    return TelemetryBatch.model_validate(parse_json_object(body))
+def parse_batch(body: bytes) -> TelemetryBatch | TelemetryBatchV2 | TrainingProgressBatch:
+    return _batch_adapter.validate_python(parse_json_object(body))

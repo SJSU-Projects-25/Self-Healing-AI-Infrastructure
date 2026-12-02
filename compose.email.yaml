@@ -1,0 +1,22 @@
+services:
+  email:
+    profiles: ["email"]
+    image: lens-api:local
+    user: "${LOCAL_UID:?Set LOCAL_UID}:${LOCAL_GID:?Set LOCAL_GID}"
+    environment:
+      LENS_DATABASE_URL_FILE: /run/secrets/database_url
+    secrets: [database_url, email_config, smtp_password]
+    command: ["python", "-m", "lens.email_alerts", "--config", "/run/secrets/email_config"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    init: true
+    restart: unless-stopped
+    mem_limit: 128m
+    cpus: 0.25
+
+secrets:
+  email_config:
+    file: ./secrets/email_config.json
+  smtp_password:
+    file: ./secrets/smtp_password

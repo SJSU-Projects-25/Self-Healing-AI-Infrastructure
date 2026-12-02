@@ -1,0 +1,12 @@
+# Temporary public HTTPS route to the authenticated API; dashboard stays local.
+services:
+  tunnel:
+    image: cloudflare/cloudflared@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6
+    command: ["tunnel", "--no-autoupdate", "--protocol", "http2", "--url", "http://api:8000", "--metrics", "127.0.0.1:20241"]
+    depends_on:
+      api:
+        condition: service_healthy
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
